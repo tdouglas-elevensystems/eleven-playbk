@@ -2423,12 +2423,13 @@ Rules:
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 1100,
+        max_tokens: 3000,
         messages: [{ role: 'user', content: prompt }]
       })
     });
     const data2 = await resp.json();
     if (data2.error) throw new Error(data2.error.message);
+    if (data2.stop_reason === 'max_tokens') throw new Error('Coaching response was too long and got cut off. Try Refresh.');
     const raw    = data2.content.filter(b => b.type === 'text').map(b => b.text).join('');
     const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
     // Honor previously-dismissed actions: drop any regenerated item whose text
