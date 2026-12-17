@@ -931,19 +931,6 @@ select.field-input{cursor:pointer}
 <script>
 // Single place to change the Claude model (the /api/claude proxy also enforces a model server-side)
 const CLAUDE_MODEL = 'claude-sonnet-5-5';
-// Parse JSON from a model reply: tolerates code fences / prose around the JSON,
-// and gives a clear message if the reply was cut off by the token limit.
-function parseModelJSON(data) {
-  const raw = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
-  const clean = raw.replace(/```json|```/g, '').trim();
-  const s = clean.search(/[\[{]/);
-  const e = Math.max(clean.lastIndexOf('}'), clean.lastIndexOf(']'));
-  try { return JSON.parse(s >= 0 && e > s ? clean.slice(s, e + 1) : clean); }
-  catch (err) {
-    if (data.stop_reason === 'max_tokens') throw new Error('AI reply was too long and got cut off — try again');
-    throw err;
-  }
-}
 /* ================================================================
    DEMO CONFIG — fill in your keys here before sharing
    ================================================================ */
@@ -1529,7 +1516,6 @@ function renderBottomBar() {
   if (!bar) return;
   const backupGroup = `
     <span class="bottom-right-group" style="margin-left:auto;display:flex;align-items:center;gap:10px">
-      <button class="backup-link" onclick="exportForHubSpot()" title="Download the qualification fields the weekly HubSpot sync reads">HubSpot export</button>
       <button class="backup-link" onclick="backupToFile()" title="Download a JSON backup of all deals and pipeline">Backup</button>
       <button class="backup-link" onclick="document.getElementById('restoreFileInput').click()" title="Restore from a JSON backup file">Restore</button>
       <input type="file" id="restoreFileInput" accept=".json,application/json" style="display:none" onchange="restoreFromFile(event)">
@@ -2437,13 +2423,14 @@ Rules:
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 3000,
+        max_tokens: 1100,
         messages: [{ role: 'user', content: prompt }]
       })
     });
     const data2 = await resp.json();
     if (data2.error) throw new Error(data2.error.message);
-    const parsed = parseModelJSON(data2);
+    const raw    = data2.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
     // Honor previously-dismissed actions: drop any regenerated item whose text
     // matches one the AE already removed, so refresh doesn't resurrect hallucinations.
     const dismissed = Array.isArray(_target.dismissedActions) ? _target.dismissedActions : [];
@@ -3608,16 +3595,6 @@ ${buildStagePanel()}
       <option value="">Select…</option>
       ${['Single-family office', 'Multi-family office', 'Institutional WM', 'RIA', 'Private bank'].map(v => `<option ${s.firmType === v ? 'selected' : ''}>${v}</option>`).join('')}
     </select>
-  </div>
-</div>
-<div class="field-grid">
-  <div>
-    <div class="field-label">HubSpot deal ID <span class="fmt-hint">paste the ID or the deal's HubSpot URL</span></div>
-    <input class="field-input" data-f="snapshot.hubspotId" placeholder="e.g. 381055048416" value="${esc(s.hubspotId || '')}">
-  </div>
-  <div>
-    <div class="field-label">MEDDPICC sent to HubSpot <span class="fmt-hint">from the MEDDPICC answers</span></div>
-    <div class="field-input" style="background:var(--bg-tertiary);color:var(--text-secondary);cursor:default">${esc(hubspotSummaryText(d()))}</div>
   </div>
 </div>
 <div class="field-grid">
@@ -5333,7 +5310,8 @@ Return this exact structure — all three keys required:
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 8000,
+        max_tokens: 4000,
+        temperature: 0,
         messages: [{ role: 'user', content: prompt }]
       })
     });
@@ -5341,7 +5319,9 @@ Return this exact structure — all three keys required:
     const data = await response.json();
     if (data.error) throw new Error(data.error.message);
 
-    const parsed = parseModelJSON(data);
+    const raw = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    const clean = raw.replace(/```json|```/g, '').trim();
+    const parsed = JSON.parse(clean);
     const findings = (parsed.findings || []).map(f => ({ ...f, status: null, _checked: 1 }));
 
     if (re) {
@@ -5584,7 +5564,6 @@ function migrateOpps() {
     repairStakeholders(a.data);
     const sn = a.data.snapshot || (a.data.snapshot = {});
     if (!(sn.firmName || '').trim() && a.name) sn.firmName = a.name;
-    if (!sn.hubspotId && HUBSPOT_SEED[a.id]) sn.hubspotId = HUBSPOT_SEED[a.id];
     if (Number(sn.platformDiscount) && !(sn.discountCredit && String(sn.discountCredit).trim())) {
       sn.discountCredit = sn.platformDiscount + '%';
       if (!sn.discountLabel) sn.discountLabel = 'Discount';
@@ -5813,12 +5792,13 @@ async function callClaude(prompt, btnId, loadingText, maxTokens) {
     const resp = await fetch('/api/claude', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: Math.max((maxTokens || 1000) * 2, 2000),
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens || 1000,
         messages: [{ role: 'user', content: prompt }] })
     });
     const data = await resp.json();
     if (data.error) throw new Error(data.error.message);
-    return parseModelJSON(data);
+    const raw = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    return JSON.parse(raw.replace(/```json|```/g, '').trim());
   } catch(e) {
     alert('Draft failed: ' + e.message);
     return null;
@@ -6204,14 +6184,15 @@ If nothing relevant was said for this field, return { "extracted": "", "question
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 1200,
+        max_tokens: 400,
         messages: [{ role: 'user', content: prompt }]
       })
     });
     const data = await resp.json();
     if (data.error) throw new Error(data.error.message);
 
-    const parsed = parseModelJSON(data);
+    const raw    = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
 
     if (parsed.extracted) {
       setDeep(fieldPath, parsed.extracted);
@@ -6502,65 +6483,6 @@ function backupToFile() {
   }
 }
 
-// ── HubSpot link ─────────────────────────────────────────────
-// HubSpot is the system of record. Each opp carries its HubSpot deal ID;
-// "HubSpot export" writes the qualification fields the weekly sync reads.
-const HUBSPOT_SEED = {
-  '1791205100917_sf5ijlagu2':'381583483609', '1791233411612_r15xfaw8wpo':'381052421838',
-  '1793734726296_2ct57i9pvc5':'381583483608', '1793809071168_139x4fw3v8jr':'381055048416',
-  '1796166105757_xir0s8y1cs':'339876529876',  '1796254697844_j372w85n5cg':'381062491869',
-  '1797276364818_g8ooegep2bl':'381051688637', '1797352304380_6ihrcrr5l2j':'381052416754',
-  '1789419609790_2fly4ij7kqd':'381054340840', '1789414358609_ypmys04vjtk':'381116614346',
-  '1780914888038_i040gm804x':'330225929956',  '1780614668241_iuhbk1jr2re':'328508408537',
-  '1780598025571_ptx58sk9alm':'330340659924', '1782766561848_kaj96q89hr':'331926830827',
-  '1780946259699_p1j60tma4ie':'330341388992', '1791039939541_kbcg5zvnam':'381581316842',
-  '1791289867765_36ancjeqr9b':'381115894500'
-};
-function hubspotIdOf(sn) {
-  const m = String((sn && sn.hubspotId) || '').match(/(\d{6,})(?!.*\d{6,})/);
-  return m ? m[1] : '';
-}
-function meddForHubSpot(data) {
-  const ma = (data && data.meddpicc && data.meddpicc.meddAnswers) || {};
-  let yes = 0, total = 0, ebYes = 0, ebTotal = 0;
-  MEDD.forEach(s => s.questions.forEach((_, i) => {
-    total++; const ok = ma[s.id + '_' + i] === 'yes'; if (ok) yes++;
-    if (s.id === 'economic_buyer') { ebTotal++; if (ok) ebYes++; }
-  }));
-  return { yes, total, pct: total ? Math.round(yes / total * 100) : 0, ebConfirmed: ebTotal > 0 && ebYes === ebTotal };
-}
-function hubspotSummaryText(data) {
-  const m = meddForHubSpot(data);
-  return `${m.pct}% (${m.yes} of ${m.total}) · EB ${m.ebConfirmed ? 'confirmed' : 'not confirmed'}`;
-}
-function exportForHubSpot() {
-  try {
-    const ymd = ts => { if (!ts) return null; const x = new Date(ts); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0') + '-' + String(x.getDate()).padStart(2,'0'); };
-    const rows = opps.filter(a => a && a.data && !a.archived).map(a => {
-      const sn = a.data.snapshot || {}, dl = dealOf(a), m = meddForHubSpot(a.data), close = parseLooseDate(sn.renewalQ);
-      return {
-        playbkId: a.id, name: a.name || sn.firmName || '', hubspotId: hubspotIdOf(sn) || null,
-        stage: stageName(dl.stage) || null, forecast: forecastStatus(a).cat,
-        arr: oppARR(a) || null, implementation: oppImpl(a) || null, closeDate: ymd(close),
-        meddPct: m.pct, meddYes: m.yes, meddTotal: m.total, ebConfirmed: m.ebConfirmed,
-        lastReviewed: ymd(a.updatedAt), segment: sn.firmType || null,
-        source: sn.source || null, referrer: sn.referrer || null, modules: sn.modules || {}
-      };
-    });
-    const payload = { _format: 'playbk-hubspot', _version: 1, exportedAt: new Date().toISOString(), opps: rows };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob), link = document.createElement('a'), t = new Date();
-    link.href = url;
-    link.download = 'playbk_hubspot_' + t.getFullYear() + '-' + String(t.getMonth()+1).padStart(2,'0') + '-' + String(t.getDate()).padStart(2,'0') + '.json';
-    document.body.appendChild(link); link.click(); document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    const missing = rows.filter(r => !r.hubspotId).map(r => r.name);
-    if (missing.length) showModal({ title: 'Exported', desc: `${rows.length} deals exported. No HubSpot deal ID yet: ${missing.join(', ')}. Add it on each deal's Snapshot.`, confirmLabel: 'OK', onConfirm: () => {} });
-  } catch(e) {
-    showModal({ title: 'HubSpot export failed', desc: e.message, confirmLabel: 'OK', onConfirm: () => {} });
-  }
-}
-
 function restoreFromFile(event) {
   const file = event.target.files && event.target.files[0];
   event.target.value = ''; // reset so the same file can be re-selected later
@@ -6820,11 +6742,11 @@ Return ONLY JSON: { "extracted": "the personal win", "question": "one short foll
     const resp = await fetch('/api/claude', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1000, messages: [{ role: 'user', content: prompt }] })
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 300, messages: [{ role: 'user', content: prompt }] })
     });
     const data = await resp.json();
     if (data.error) throw new Error(data.error.message);
-    const parsed = parseModelJSON(data);
+    const parsed = JSON.parse(data.content.filter(b => b.type === 'text').map(b => b.text).join('').replace(/```json|```/g,'').trim());
 
     if (parsed.extracted) {
       setStkField(idx, field, parsed.extracted);
@@ -7095,7 +7017,7 @@ async function askCallModel(prompt) {
   const resp = await fetch('/api/claude', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] })
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1600, messages: [{ role: 'user', content: prompt }] })
   });
   let data;
   try { data = await resp.json(); } catch (e) { throw new Error(`the server returned ${resp.status} without a readable response`); }
