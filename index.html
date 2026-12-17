@@ -6868,11 +6868,11 @@ function cloudChip(text, isError) {
   if (!el) {
     el = document.createElement('div');
     el.id = 'cloudChip';
-    el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;font-size:12px;padding:6px 10px;border-radius:8px;background:#fff;border:1px solid #e3ded3;box-shadow:0 1px 3px rgba(0,0,0,.06);color:#555;font-family:inherit';
+    el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;font-size:12px;padding:6px 10px;border-radius:8px;background:#FFFFFF;border:1px solid #CCCCCC;box-shadow:0 1px 3px rgba(0,0,0,.06);color:#454545;font-family:inherit';
     document.body.appendChild(el);
   }
-  el.style.borderColor = isError ? '#d9a441' : '#e3ded3';
-  el.style.background = isError ? '#fff7e6' : '#fff';
+  el.style.borderColor = '#CCCCCC';
+  el.style.borderLeft = isError ? '3px solid #EE9D4E' : '1px solid #CCCCCC';
   const who = cloudUser ? `${cloudUser} · <a href="#" onclick="cloudSignOut();return false" style="color:inherit">Sign out</a> · ` : '';
   el.innerHTML = who + text;
 }
@@ -6880,22 +6880,27 @@ function cloudChip(text, isError) {
 function showSignIn(note) {
   const d = document.createElement('div');
   d.id = 'sbSignIn';
-  d.style.cssText = 'position:fixed;inset:0;background:#f6f4ef;z-index:99999;display:flex;align-items:center;justify-content:center;font-family:inherit';
-  d.innerHTML = `<div style="max-width:380px;width:90%;background:#fff;border:1px solid #e3ded3;border-radius:12px;padding:28px">
-    <div style="font-size:20px;font-weight:600;margin-bottom:6px">Sign in to Playbk</div>
-    <div style="color:#666;font-size:14px;margin-bottom:16px">Enter your Eleven email and we'll send you a sign-in link.</div>
-    <input id="sbEmail" type="email" autocomplete="email" placeholder="you@elevensystems.com" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #ccc;border-radius:8px;font-size:15px">
-    <button id="sbSend" style="margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;background:#1f2a24;color:#fff;font-size:15px;cursor:pointer">Email me a link</button>
-    <div id="sbMsg" style="margin-top:12px;font-size:13px;color:#666">${note || ''}</div></div>`;
+  d.style.cssText = 'position:fixed;inset:0;background:#FFFFFF;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Roboto,Arial,sans-serif;color:#353535';
+  d.innerHTML = `<div style="width:100%;max-width:400px;padding:0 24px;box-sizing:border-box">
+    <img src="/apple-touch-icon.png" alt="" width="48" height="48" style="display:block;border-radius:10px;margin-bottom:28px">
+    <div style="font-size:11px;font-weight:700;letter-spacing:.14em;color:#1175B6;margin-bottom:10px">ELEVEN SYSTEMS &nbsp;|&nbsp; PLAYBK</div>
+    <div style="font-size:26px;font-weight:700;color:#161616;margin-bottom:8px">Sign in</div>
+    <div style="font-size:15px;line-height:1.5;color:#454545;margin-bottom:24px">Enter your Eleven email and we'll send you a sign-in link.</div>
+    <input id="sbEmail" type="email" autocomplete="email" placeholder="you@elevensystems.com" style="width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid #CCCCCC;border-radius:6px;font-size:15px;font-family:inherit;color:#161616;outline-color:#1175B6">
+    <button id="sbSend" style="margin-top:12px;width:100%;padding:12px;border:0;border-radius:6px;background:#1175B6;color:#FFFFFF;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer">Email me a link</button>
+    <div id="sbMsg" style="margin-top:14px;font-size:13px;line-height:1.5;color:#454545;min-height:20px">${note || ''}</div>
+    <div style="border-top:1px solid #CCCCCC;margin-top:32px;padding-top:14px;font-size:10px;letter-spacing:.12em;color:#808080">ELEVEN SYSTEMS &nbsp;|&nbsp; ELEVENSYSTEMS.COM &nbsp;|&nbsp; CONFIDENTIAL</div>
+  </div>`;
   document.body.appendChild(d);
   const send = async () => {
     const email = document.getElementById('sbEmail').value.trim().toLowerCase();
     const msg = document.getElementById('sbMsg');
     if (!email) return;
-    msg.textContent = 'Sending...';
+    msg.style.color = '#454545'; msg.textContent = 'Sending...';
     const { error } = await sb.auth.signInWithOtp({
       email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname }
     });
+    msg.style.color = error ? '#FF3B30' : '#00B300';
     msg.textContent = error
       ? (/signup|not allowed|not found/i.test(error.message) ? "That address doesn't have access to Playbk. Ask Tim to add you." : 'Could not send the link: ' + error.message)
       : 'Check your email for the sign-in link. You can close this tab.';
