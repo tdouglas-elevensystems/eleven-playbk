@@ -931,6 +931,7 @@ select.field-input{cursor:pointer}
   </div>
 </aside>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script>
 // Single place to change the Claude model (the /api/claude proxy also enforces a model server-side)
 const CLAUDE_MODEL = 'claude-sonnet-5-5';
@@ -6551,6 +6552,7 @@ function saveState() {
       showPipeline
     }));
   } catch(e) { /* localStorage full or unavailable */ }
+  scheduleCloudSync();
 }
 
 function buildExampleOpp() {
@@ -6842,9 +6844,270 @@ function restoreFromFile(event) {
 const _render = render;
 window.render = function() { _render(); saveState(); };
 
-loadState();
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', openFromHash); else openFromHash();
-window.addEventListener('hashchange', openFromHash);
+/* ================================================================
+   SHARED DATABASE (Supabase): sign-in + one row per deal.
+   The database is the source of truth; localStorage stays as this
+   browser's cache. Per-person settings (log, review baseline,
+   collapsed branches, which deal is open) stay in this browser.
+   ================================================================ */
+var sb = null, cloudUser = null, cloudReady = false, cloudBusy = false, cloudTimer = null;
+var cloudSeen = new Map();            // deal id -> { version, json } as last saved/loaded
+var cloudConflictShown = false;
+const CLOUD_LINKED_KEY = 'playbk_cloud_linked';
+const CLOUD_SKIP_ID = 'example_meridian';  // demo deal, never shared
+
+function oppForCloud(o) {
+  const clean = Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
+  clean.openMedd = [...(o.openMedd || [])];
+  clean.coaching = o.coaching && o.coaching !== 'loading' ? o.coaching : undefined;
+  return clean;
+}
+
+function cloudChip(text, isError) {
+  let el = document.getElementById('cloudChip');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'cloudChip';
+    el.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:9000;font-size:12px;padding:6px 10px;border-radius:8px;background:#FFFFFF;border:1px solid #CCCCCC;box-shadow:0 1px 3px rgba(0,0,0,.06);color:#454545;font-family:inherit';
+    document.body.appendChild(el);
+  }
+  el.style.borderColor = '#CCCCCC';
+  el.style.borderLeft = isError ? '3px solid #EE9D4E' : '1px solid #CCCCCC';
+  const who = cloudUser ? `${cloudUser} · <a href="#" onclick="cloudSignOut();return false" style="color:inherit">Sign out</a> · ` : '';
+  el.innerHTML = who + text;
+}
+
+function showSignIn(note) {
+  const d = document.createElement('div');
+  d.id = 'sbSignIn';
+  d.style.cssText = 'position:fixed;inset:0;background:#FFFFFF;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Roboto,Arial,sans-serif;color:#353535';
+  d.innerHTML = `<div style="width:100%;max-width:400px;padding:0 24px;box-sizing:border-box">
+    <img src="/apple-touch-icon.png" alt="" width="48" height="48" style="display:block;border-radius:10px;margin-bottom:28px">
+    <div style="font-size:11px;font-weight:700;letter-spacing:.14em;color:#1175B6;margin-bottom:10px">ELEVEN SYSTEMS &nbsp;|&nbsp; PLAYBK</div>
+    <div style="font-size:26px;font-weight:700;color:#161616;margin-bottom:8px">Sign in</div>
+    <div style="font-size:15px;line-height:1.5;color:#454545;margin-bottom:24px">Use your Eleven Google account.</div>
+    <button id="sbGoogle" style="width:100%;padding:12px;border:0;border-radius:6px;background:#1175B6;color:#FFFFFF;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer">Continue with Google</button>
+    <div style="margin:20px 0 10px;font-size:12px;color:#808080">Or get a sign-in link by email</div>
+    <input id="sbEmail" type="email" autocomplete="email" placeholder="you@elevensystems.com" style="width:100%;box-sizing:border-box;padding:12px 14px;border:1px solid #CCCCCC;border-radius:6px;font-size:15px;font-family:inherit;color:#161616;outline-color:#1175B6">
+    <button id="sbSend" style="margin-top:10px;width:100%;padding:11px;border:1px solid #CCCCCC;border-radius:6px;background:#FFFFFF;color:#161616;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer">Email me a link</button>
+    <div id="sbMsg" style="margin-top:14px;font-size:13px;line-height:1.5;color:#454545;min-height:20px">${note || ''}</div>
+    <div style="border-top:1px solid #CCCCCC;margin-top:32px;padding-top:14px;font-size:10px;letter-spacing:.12em;color:#808080">ELEVEN SYSTEMS &nbsp;|&nbsp; ELEVENSYSTEMS.COM &nbsp;|&nbsp; CONFIDENTIAL</div>
+  </div>`;
+  document.body.appendChild(d);
+  const send = async () => {
+    const email = document.getElementById('sbEmail').value.trim().toLowerCase();
+    const msg = document.getElementById('sbMsg');
+    if (!email) return;
+    msg.style.color = '#454545'; msg.textContent = 'Sending...';
+    const { error } = await sb.auth.signInWithOtp({
+      email, options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname }
+    });
+    msg.style.color = error ? '#FF3B30' : '#00B300';
+    msg.textContent = error
+      ? (/signup|not allowed|not found/i.test(error.message) ? "That address doesn't have access to Playbk. Ask Tim to add you."
+         : /rate limit/i.test(error.message) ? 'Too many sign-in emails in the last hour. Use Continue with Google, or try again later.'
+         : 'Could not send the link: ' + error.message)
+      : 'Check your email for the sign-in link. You can close this tab.';
+  };
+  document.getElementById('sbSend').onclick = send;
+  document.getElementById('sbGoogle').onclick = async () => {
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: location.origin + location.pathname, queryParams: { hd: 'elevensystems.com', prompt: 'select_account' } }
+    });
+    if (error) { const m = document.getElementById('sbMsg'); m.style.color = '#FF3B30'; m.textContent = 'Google sign-in is not available yet: ' + error.message; }
+  };
+  document.getElementById('sbEmail').addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+}
+
+async function cloudSignOut() {
+  if (sb) await sb.auth.signOut();
+  location.reload();
+}
+
+function playbkAfterBoot() {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', openFromHash); else openFromHash();
+  window.addEventListener('hashchange', openFromHash);
+}
+
+// Every call to Playbk's own /api routes carries the signed-in user's token,
+// so the server can check they are a Playbk member.
+(function () {
+  const plainFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init) {
+    const u = typeof input === 'string' ? input : (input && input.url) || '';
+    if (sb && u.startsWith('/api/') && !u.startsWith('/api/config')) {
+      try {
+        const { data } = await sb.auth.getSession();
+        const tok = data && data.session && data.session.access_token;
+        if (tok) {
+          init = { ...(init || {}) };
+          const h = new Headers(init.headers || {});
+          h.set('Authorization', 'Bearer ' + tok);
+          init.headers = h;
+        }
+      } catch (e) { /* fall through without a token */ }
+    }
+    return plainFetch(input, init);
+  };
+})();
+
+async function cloudBoot() {
+  let cfg = null;
+  try {
+    cfg = await fetch('/api/config').then(r => r.json());
+  } catch (e) { cfg = null; }
+  if (!cfg || !cfg.url || !cfg.anonKey || !window.supabase) {
+    // Not configured yet: behave exactly like before (this browser only).
+    loadState(); playbkAfterBoot();
+    return;
+  }
+  sb = window.supabase.createClient(cfg.url, cfg.anonKey, { auth: { persistSession: true, detectSessionInUrl: true } });
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { showSignIn(); return; }
+  cloudUser = session.user.email;
+  if (location.hash.includes('access_token')) history.replaceState(null, '', location.pathname + location.search);
+  try {
+    await cloudFirstLoad();
+  } catch (e) {
+    loadState(); playbkAfterBoot();
+    cloudChip('Shared database unavailable (' + e.message + '). Changes are only in this browser.', true);
+  }
+}
+
+async function cloudFirstLoad() {
+  const { data: rows, error } = await sb.from('opps').select('id,data,version');
+  if (error) throw error;
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem(STATE_KEY) || 'null'); } catch (e) { local = null; }
+  const localOpps = (local && local.opps || []).filter(o => o.id && o.id !== CLOUD_SKIP_ID);
+  const remoteIds = new Set(rows.map(r => r.id));
+  const linked = localStorage.getItem(CLOUD_LINKED_KEY) === cloudUser;
+  const localOnly = linked ? [] : localOpps.filter(o => !remoteIds.has(o.id));
+
+  // Order: keep this browser's order where it knows the deal, new ones at the end.
+  const order = new Map(localOpps.map((o, i) => [o.id, i]));
+  rows.sort((a, b) => (order.has(a.id) ? order.get(a.id) : 1e9) - (order.has(b.id) ? order.get(b.id) : 1e9));
+  const merged = rows.map(r => r.data).concat(localOnly);
+
+  localStorage.setItem(STATE_KEY, JSON.stringify({
+    opps: merged.length ? merged : (local && local.opps) || [],
+    currentOpp: local ? local.currentOpp : 0, showDashboard: false, showPipeline: true
+  }));
+  loadState();
+  playbkAfterBoot();
+
+  // Remember what the database holds, measured the same way saves are, so loading doesn't trigger writes.
+  const versions = new Map(rows.map(r => [r.id, r.version]));
+  for (const o of opps) {
+    if (versions.has(o.id)) cloudSeen.set(o.id, { version: versions.get(o.id), json: JSON.stringify(oppForCloud(o)) });
+  }
+
+  if (localOnly.length) {
+    cloudChip(`${localOnly.length} deal${localOnly.length === 1 ? '' : 's'} in this browser not yet shared`, true);
+    showModal({
+      title: 'Share your deals with the team?',
+      desc: `This browser has ${localOnly.length} deal${localOnly.length === 1 ? '' : 's'} that ${localOnly.length === 1 ? "isn't" : "aren't"} in the shared database yet. Upload ${localOnly.length === 1 ? 'it' : 'them'} so everyone sees the same pipeline.`,
+      confirmLabel: 'Upload',
+      onConfirm: () => { localStorage.setItem(CLOUD_LINKED_KEY, cloudUser); cloudReady = true; cloudSync(); }
+    });
+  } else {
+    localStorage.setItem(CLOUD_LINKED_KEY, cloudUser);
+    cloudReady = true;
+    cloudChip('Saved');
+  }
+  window.addEventListener('focus', cloudCheckForUpdates);
+}
+
+function scheduleCloudSync() {
+  if (!cloudReady) return;
+  clearTimeout(cloudTimer);
+  cloudChip('Saving...');
+  cloudTimer = setTimeout(cloudSync, 1200);
+}
+
+async function cloudSync() {
+  if (!cloudReady || !sb) return;
+  if (cloudBusy) { scheduleCloudSync(); return; }
+  cloudBusy = true; cloudTimer = null;
+  try {
+    const live = new Set();
+    for (const o of opps) {
+      if (!o.id || o.id === CLOUD_SKIP_ID) continue;
+      live.add(o.id);
+      const clean = oppForCloud(o);
+      const json = JSON.stringify(clean);
+      const seen = cloudSeen.get(o.id);
+      if (seen && seen.json === json) continue;
+      if (!seen) {
+        const { data, error } = await sb.from('opps').upsert({ id: o.id, data: clean }).select('version').single();
+        if (error) throw error;
+        cloudSeen.set(o.id, { version: data.version, json });
+      } else {
+        const { data, error } = await sb.from('opps').update({ data: clean })
+          .eq('id', o.id).eq('version', seen.version).select('version');
+        if (error) throw error;
+        if (!data.length) { await cloudConflict(o); continue; }
+        cloudSeen.set(o.id, { version: data[0].version, json });
+      }
+    }
+    for (const id of [...cloudSeen.keys()]) {
+      if (live.has(id)) continue;
+      const { error } = await sb.from('opps').delete().eq('id', id);
+      if (error) throw error;
+      cloudSeen.delete(id);
+    }
+    if (!cloudConflictShown) cloudChip('Saved');
+  } catch (e) {
+    cloudChip('Not saved to the shared database: ' + e.message, true);
+  } finally {
+    cloudBusy = false;
+  }
+}
+
+async function cloudConflict(o) {
+  cloudChip(`Not saved: ${o.name || 'a deal'} was changed by someone else`, true);
+  if (cloudConflictShown) return;
+  cloudConflictShown = true;
+  const { data } = await sb.from('opps').select('updated_by').eq('id', o.id).maybeSingle();
+  showModal({
+    title: 'Someone else updated this deal',
+    desc: `${(data && data.updated_by) || 'A teammate'} changed ${o.name || 'this deal'} after you opened it. Your latest edit to it was not saved, so nothing of theirs was overwritten. Reload to see their version, then make your change again.`,
+    confirmLabel: 'Reload',
+    onConfirm: () => location.reload()
+  });
+}
+
+// Some edits (e.g. Snapshot counts and tiers) redraw only the current slide and
+// don't call saveState. Catch those within a few seconds, and before the tab closes.
+function cloudDirty() {
+  let n = 0;
+  for (const o of opps) {
+    if (!o.id || o.id === CLOUD_SKIP_ID) continue;
+    n++;
+    const seen = cloudSeen.get(o.id);
+    if (!seen || seen.json !== JSON.stringify(oppForCloud(o))) return true;
+  }
+  return n !== cloudSeen.size;
+}
+setInterval(() => {
+  if (!cloudReady || cloudBusy || cloudTimer || cloudConflictShown) return;
+  try { if (cloudDirty()) saveState(); } catch (e) { /* ignore */ }
+}, 3000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden' || !cloudReady) return;
+  try { if (cloudDirty()) { saveState(); clearTimeout(cloudTimer); cloudTimer = null; cloudSync(); } } catch (e) { /* ignore */ }
+});
+
+async function cloudCheckForUpdates() {
+  if (!cloudReady || cloudBusy || cloudTimer || cloudConflictShown) return;
+  const { data, error } = await sb.from('opps').select('id,version');
+  if (error) return;
+  const changed = data.length !== cloudSeen.size || data.some(r => !cloudSeen.has(r.id) || cloudSeen.get(r.id).version !== r.version);
+  if (changed) cloudChip('Teammates updated the pipeline · <a href="#" onclick="location.reload();return false" style="color:inherit">Refresh</a>', true);
+}
+
+cloudBoot();
 
 /* ── Deal Conviction ─────────────────────────────── */
 function getConviction() {

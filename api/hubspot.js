@@ -1,3 +1,4 @@
+import { requireMember } from './_auth.js';
 // Read-only HubSpot bridge for Playbk (Phase 1).
 // Holds the HubSpot service key server-side (Vercel env var HUBSPOT_TOKEN); the browser never sees it.
 // Actions (POST JSON):
@@ -129,6 +130,7 @@ async function getDeal(id, token) {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: { message: 'Method not allowed' } });
+  if (!(await requireMember(req, res))) return;
   const token = process.env.HUBSPOT_TOKEN;
   if (!token) return res.status(500).json({ error: { message: 'HUBSPOT_TOKEN is not configured in Vercel' } });
 

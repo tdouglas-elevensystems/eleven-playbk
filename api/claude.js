@@ -1,3 +1,4 @@
+import { requireMember } from './_auth.js';
 // Model is enforced here so a retirement is a one-line fix (or a Vercel env var change).
 // Set CLAUDE_MODEL in Vercel project settings to override without editing code.
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
@@ -6,6 +7,7 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
+  if (!(await requireMember(req, res))) return;
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
