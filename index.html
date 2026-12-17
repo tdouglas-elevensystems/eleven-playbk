@@ -5793,11 +5793,12 @@ async function callClaude(prompt, btnId, loadingText, maxTokens) {
     const resp = await fetch('/api/claude', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens || 1000,
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: maxTokens || 2500,
         messages: [{ role: 'user', content: prompt }] })
     });
     const data = await resp.json();
     if (data.error) throw new Error(data.error.message);
+    if (data.stop_reason === 'max_tokens') throw new Error('The AI response was too long and got cut off. Please try again.');
     const raw = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
     return JSON.parse(raw.replace(/```json|```/g, '').trim());
   } catch(e) {
@@ -5933,7 +5934,7 @@ Return ONLY JSON:
     "competitive":     { "text": "...", "ask": "...", "basis": "...", "strategy": "Direct" | "Flank" | "Divide & conquer" | "Defend" }
   } }
 Only include suggestions for the fields listed in B.`;
-  const result = await callClaude(prompt, null, '…', 2000);
+  const result = await callClaude(prompt, null, '…', 4000);
   if (result) {
     if (result.whyChange && !p.whyChange) setDeep('accountpov.whyChange', result.whyChange);
     if (result.whyNow   && !p.whyNow)   setDeep('accountpov.whyNow',    result.whyNow);
@@ -6185,12 +6186,13 @@ If nothing relevant was said for this field, return { "extracted": "", "question
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: CLAUDE_MODEL,
-        max_tokens: 400,
+        max_tokens: 1500,
         messages: [{ role: 'user', content: prompt }]
       })
     });
     const data = await resp.json();
     if (data.error) throw new Error(data.error.message);
+    if (data.stop_reason === 'max_tokens') throw new Error('The AI response was too long and got cut off. Please try again.');
 
     const raw    = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
     const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
@@ -6743,10 +6745,11 @@ Return ONLY JSON: { "extracted": "the personal win", "question": "one short foll
     const resp = await fetch('/api/claude', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 300, messages: [{ role: 'user', content: prompt }] })
+      body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1000, messages: [{ role: 'user', content: prompt }] })
     });
     const data = await resp.json();
     if (data.error) throw new Error(data.error.message);
+    if (data.stop_reason === 'max_tokens') throw new Error('The AI response was too long and got cut off. Please try again.');
     const parsed = JSON.parse(data.content.filter(b => b.type === 'text').map(b => b.text).join('').replace(/```json|```/g,'').trim());
 
     if (parsed.extracted) {
@@ -7018,11 +7021,12 @@ async function askCallModel(prompt) {
   const resp = await fetch('/api/claude', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 1600, messages: [{ role: 'user', content: prompt }] })
+    body: JSON.stringify({ model: CLAUDE_MODEL, max_tokens: 3000, messages: [{ role: 'user', content: prompt }] })
   });
   let data;
   try { data = await resp.json(); } catch (e) { throw new Error(`the server returned ${resp.status} without a readable response`); }
   if (data.error) throw new Error(data.error.message || String(data.error));
+  if (data.stop_reason === 'max_tokens') throw new Error('The AI response was too long and got cut off. Please try again.');
   const raw = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
   return askParseReply(raw);
 }
