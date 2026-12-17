@@ -1426,6 +1426,7 @@ function setHubspotId(raw) {
   const dup = id && opps.findIndex((o, i) => i !== currentOpp && o.data && o.data.snapshot && o.data.snapshot.hubspotId === id);
   if (id && dup >= 0) { showModal({ title: 'Already linked', desc: `HubSpot deal ${id} is already linked to ${opps[dup].name}. Each HubSpot deal can link to one Playbk deal.`, confirmLabel: 'OK', onConfirm: () => {} }); renderCurrentSlide(); return; }
   s.hubspotId = id;
+  if (id) { delete s.hubspot; refreshFromHubspot(currentOpp); } else { delete s.hubspot; }
   renderCurrentSlide();
 }
 // Values the Friday sync copies into HubSpot, carried inside every backup file
@@ -1452,6 +1453,140 @@ function openFromHash() {
   if (i >= 0) { openOpp(i); return; }
   showModal({ title: 'Not in Playbk yet', desc: `No Playbk deal is linked to HubSpot deal ${m[1]}. Open the deal in Playbk and paste this ID into its HubSpot deal field on the Snapshot.`, confirmLabel: 'OK', onConfirm: () => {} });
 }
+
+// ── HubSpot read (Phase 1) ─────────────────────────────────────
+// /api/hubspot reads deals, contacts, company and owner. Nothing is written to HubSpot from here.
+// Ownership: HubSpot owns stage, close date, owner, contacts and activity; Playbk owns
+// qualification, pricing, the MAP and segment. Playbk fills blanks from HubSpot and flags
+// disagreements, but never overwrites what you typed.
+const HS_REFRESH_MS = 30 * 60 * 1000;
+async function hsCall(body) {
+  const r = await fetch('/api/hubspot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let data = null;
+  try { data = await r.json(); } catch (e) { throw new Error(r.status === 401 || r.status === 403 ? 'Sign in to Vercel again, then retry.' : `HubSpot connection returned ${r.status}.`); }
+  if (!r.ok || data.error) throw new Error((data.error && data.error.message) || `HubSpot connection returned ${r.status}.`);
+  return data;
+}
+const hsDate = iso => { if (!iso) return ''; const [y, m, dd] = iso.slice(0, 10).split('-'); return `${m}/${dd}/${y.slice(2)}`; };
+const hsDay = iso => iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/Los_Angeles' }) : '';
+// Fold a HubSpot deal into a Playbk deal. Returns a list of what changed.
+function applyHubspotDeal(a, h) {
+  const sn = a.data.snapshot, done = [];
+  sn.hubspot = { fetchedAt: Date.now(), name: h.name, stage: h.stage, amount: h.amount, close: h.close, next: h.next, lastContact: h.lastContact, owner: h.owner, company: h.company, url: h.url, contacts: (h.contacts || []).length };
+  if (!(sn.firmName || '').trim() && (h.company && h.company.name)) { sn.firmName = h.company.name; done.push('account name'); }
+  const stk = a.data.stakeholders || (a.data.stakeholders = []);
+  let added = 0, filled = 0;
+  (h.contacts || []).forEach(c => {
+    const hit = stk.find(s => (s.hubspotContactId && s.hubspotContactId === c.id) || (c.email && (s.email || '').toLowerCase() === c.email.toLowerCase()) || ((s.name || '').trim().toLowerCase() === c.name.toLowerCase()));
+    if (hit) {
+      let f = false;
+      if (!hit.hubspotContactId) { hit.hubspotContactId = c.id; }
+      if (!(hit.title || '').trim() && c.title) { hit.title = c.title; f = true; }
+      if (!hit.email && c.email) { hit.email = c.email; f = true; }
+      if (!hit.phone && c.phone) { hit.phone = c.phone; f = true; }
+      if (f) filled++;
+    } else {
+      stk.push({ role: 'Neutral', name: c.name, title: c.title, sentiment: 'Neutral', win: '', influence: 3, email: c.email, phone: c.phone, hubspotContactId: c.id, note: 'Added from HubSpot' });
+      added++;
+    }
+  });
+  if (added) done.push(`${added} stakeholder${added === 1 ? '' : 's'} added`);
+  if (filled) done.push(`${filled} stakeholder${filled === 1 ? '' : 's'} filled in`);
+  const co = h.company || {};
+  if (!sn.state && (co.state || co.country)) {
+    const us = !co.country || /^(united states|us|usa|united states of america)$/i.test(co.country.trim());
+    const st = co.state && US_STATES.find(x => x.toLowerCase() === co.state.trim().toLowerCase());
+    if (us && st) { sn.state = st; done.push('state set to ' + st); }
+    else if (!us) { sn.state = OUTSIDE_US; sn.country = co.country; done.push('location set to ' + co.country); }
+  }
+  if (!(a.data.map.lastEngagement || '').trim() && h.lastContact) { a.data.map.lastEngagement = hsDay(h.lastContact) + ' (last contact logged in HubSpot)'; done.push('last engagement'); }
+  if (!(sn.renewalQ || '').trim() && h.close) { sn.renewalQ = hsDate(h.close); done.push('close date'); }
+  a.updatedAt = Date.now();
+  return done;
+}
+async function refreshFromHubspot(idx, silent) {
+  const a = opps[idx];
+  const id = a && a.data && a.data.snapshot && a.data.snapshot.hubspotId;
+  if (!id) return;
+  a._hsBusy = true; if (!silent) renderCurrentSlide();
+  try {
+    const { deal } = await hsCall({ action: 'deal', id });
+    const done = applyHubspotDeal(a, deal);
+    a._hsError = '';
+    if (!silent) a._hsMsg = done.length ? 'Updated: ' + done.join(', ') + '.' : 'Up to date. Nothing to fill in.';
+  } catch (e) {
+    a._hsError = e.message;
+  } finally {
+    a._hsBusy = false;
+    if (currentOpp === idx) render();
+  }
+}
+function hsMismatches(a) {
+  const h = a.data.snapshot.hubspot; if (!h) return [];
+  const out = [], dl = dealOf(a);
+  if (h.stage && dl.stage && h.stage !== dl.stage && !CLOSED_STAGES[dl.stage]) out.push({ k: 'stage', text: `HubSpot has ${stageName(h.stage)}, Playbk has ${stageName(dl.stage)}.`, btn: `Use ${stageName(h.stage)}` });
+  const pc = parseLooseDate(a.data.snapshot.renewalQ), hc = h.close ? new Date(h.close + 'T12:00:00') : null;
+  if (pc && hc && Math.abs(pc - hc) > DAY_MS) out.push({ k: 'close', text: `HubSpot close date is ${hsDate(h.close)}, Playbk has ${a.data.snapshot.renewalQ}.`, btn: 'Use HubSpot date' });
+  return out;
+}
+function useHubspot(k) {
+  const a = opp(), h = a.data.snapshot.hubspot; if (!h) return;
+  if (k === 'stage' && h.stage) applyStage(a, h.stage, { type: 'hubspot', note: 'Matched HubSpot' });
+  if (k === 'close' && h.close) a.data.snapshot.renewalQ = hsDate(h.close);
+  render();
+}
+function hubspotPanelHTML(s) {
+  const a = opp(), h = s.hubspot;
+  if (!s.hubspotId) return '<div class="field-label">From HubSpot</div><div class="mod-note">Add the HubSpot deal ID to pull contacts, stage, close date and last contact.</div>';
+  const mm = hsMismatches(a);
+  const row = (l, v) => `<div style="display:flex;justify-content:space-between;gap:10px;font-size:12.5px;padding:2px 0"><span style="color:var(--text-tertiary)">${l}</span><span style="text-align:right">${v}</span></div>`;
+  return `<div class="field-label">From HubSpot <span class="fmt-hint">${h ? 'refreshed ' + new Date(h.fetchedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not loaded yet'}</span></div>
+  <div class="field-input" style="height:auto;padding:8px 12px;background:var(--bg-tertiary)">
+    ${h ? row('Stage', esc(stageName(h.stage) || '—')) + row('Close date', h.close ? hsDate(h.close) : '—') + row('Amount', h.amount ? '$' + Number(h.amount).toLocaleString() : 'Not set') + row('Owner', esc(h.owner || '—')) + row('Last contact', h.lastContact ? hsDay(h.lastContact) : 'None logged') + row('Contacts', String(h.contacts || 0)) + (h.next ? `<div style="font-size:12px;color:var(--text-secondary);margin-top:4px;max-height:3.9em;overflow:hidden">Next step: ${esc(h.next.replace(/^Sybill \([^)]*\):\s*/, '').replace(/-{3,}\s*$/, ''))}</div>` : '') : ''}
+    <div style="margin-top:6px"><button class="link-btn" style="margin-left:0" onclick="refreshFromHubspot(currentOpp)" ${a._hsBusy ? 'disabled' : ''}>${a._hsBusy ? 'Refreshing…' : 'Refresh from HubSpot'}</button></div>
+  </div>
+  ${a._hsError ? `<div class="mod-note warn">${esc(a._hsError)}</div>` : a._hsMsg ? `<div class="mod-note">${esc(a._hsMsg)}</div>` : ''}
+  ${mm.map(m => `<div class="mod-note warn">${esc(m.text)} <button class="link-btn" onclick="useHubspot('${m.k}')">${esc(m.btn)}</button></div>`).join('')}`;
+}
+// New deal from HubSpot: list open HubSpot deals not yet in Playbk
+async function openHubspotImport() {
+  const wrap = document.createElement('div');
+  wrap.id = 'hsImport';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:300;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;padding:20px';
+  wrap.innerHTML = `<div style="background:var(--bg-primary,#fff);border-radius:12px;max-width:640px;width:100%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,.25)">
+    <div style="padding:18px 22px 8px;font-weight:700;font-size:16px">New deal from HubSpot</div>
+    <div style="padding:0 22px 10px;font-size:13px;color:var(--text-secondary)">Open deals in the EFO Pipeline that aren't in Playbk yet. Importing creates the Playbk deal, links it and pulls its contacts.</div>
+    <div id="hsImportList" style="overflow:auto;padding:0 22px;flex:1;font-size:13px">Loading…</div>
+    <div style="padding:14px 22px;text-align:right"><button class="dash-sort-pill" onclick="document.getElementById('hsImport').remove()">Close</button></div></div>`;
+  wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+  document.body.appendChild(wrap);
+  const list = document.getElementById('hsImportList');
+  try {
+    const { deals } = await hsCall({ action: 'list' });
+    const linked = new Set(opps.map(o => o.data && o.data.snapshot && o.data.snapshot.hubspotId).filter(Boolean));
+    const todo = deals.filter(x => !linked.has(x.id));
+    window._hsDeals = todo;
+    list.innerHTML = todo.length ? todo.map((x, i) => `<div style="display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border)">
+      <div style="flex:1"><div style="font-weight:600">${esc(x.name)}</div><div style="color:var(--text-tertiary);font-size:12px">${esc(stageName(x.stage))} · ${esc(x.owner || 'No owner')}${x.amount ? ' · $' + Number(x.amount).toLocaleString() : ''}${x.close ? ' · closes ' + hsDate(x.close) : ''}</div></div>
+      <button class="dash-sort-pill" onclick="importHubspotDeal(${i}, this)">Import</button></div>`).join('')
+      : '<div style="padding:10px 0;color:var(--text-secondary)">Every open HubSpot deal is already in Playbk.</div>';
+  } catch (e) { list.innerHTML = `<div class="mod-note warn">${esc(e.message)}</div>`; }
+}
+async function importHubspotDeal(i, btn) {
+  const x = (window._hsDeals || [])[i]; if (!x) return;
+  if (opps.some(o => o.data && o.data.snapshot && o.data.snapshot.hubspotId === x.id)) { btn.textContent = 'Already in Playbk'; btn.disabled = true; return; }
+  btn.textContent = 'Importing…'; btn.disabled = true;
+  const a = { id: newOppId(), name: x.name, currentSlide: 1, openMedd: new Set(['economic_buyer']), data: freshData(), updatedAt: Date.now() };
+  a.data.snapshot.firmName = x.name;
+  a.data.snapshot.hubspotId = x.id;
+  opps.push(a);
+  applyStage(a, OPEN_STAGE_IDS.includes(x.stage) ? x.stage : 'discovery', { type: 'hubspot', note: 'Imported from HubSpot' });
+  const idx = opps.length - 1;
+  try { const { deal } = await hsCall({ action: 'deal', id: x.id }); applyHubspotDeal(a, deal); btn.textContent = 'Imported'; }
+  catch (e) { btn.textContent = 'Imported (contacts not loaded)'; a._hsError = e.message; }
+  render();
+}
+const OPEN_STAGE_IDS = ['discovery', 'qualification', 'alignment', 'scope', 'commitment'];
 
 function freshData() {
   // updatedAt tracked separately on the opp object, not inside data
@@ -3378,6 +3513,7 @@ ${open.length === 0 ? '<div class="log-empty">No open deals in this segment.</di
 
   const cards = `<div class="opp-cards">${sorted.map(({ a, i }) => oppCardHTML(a, i, review)).join('')}
   <div class="opp-card-add" onclick="addOpp()"><div class="opp-card-add-plus">+</div><div class="opp-card-add-label">Add opportunity</div></div>
+  <div class="opp-card-add" onclick="openHubspotImport()"><div class="opp-card-add-plus">+</div><div class="opp-card-add-label">From HubSpot</div></div>
 </div>`;
 
   // Closed + archived
@@ -3441,7 +3577,7 @@ ${dueBanner}
 ${(() => { const m = open.map(o => ({ ...o, n: missedCount(o.a) })).filter(o => o.n); return m.length ? `<div class="revisit-banner">Some comms findings you accepted earlier didn't register. They're flagged for a quick re-check on ${m.map(o => `<button class="link-btn" style="margin-left:2px" onclick="openOppComms(${o.i})">${esc(o.a.name)} (${o.n})</button>`).join(', ')}.</div>` : ''; })()}
 ${toolbar}
 ${pipeView === 'cards' ? cards : table}
-${pipeView === 'table' ? `<button class="gaps-add-btn" style="margin-top:10px" onclick="addOpp()">+ Add opportunity</button>` : ''}
+${pipeView === 'table' ? `<button class="gaps-add-btn" style="margin-top:10px" onclick="addOpp()">+ Add opportunity</button> <button class="gaps-add-btn" style="margin-top:10px" onclick="openHubspotImport()">+ From HubSpot</button>` : ''}
 ${closedSection}`;
 }
 
@@ -3516,6 +3652,8 @@ function openOpp(idx) {
   currentOpp = idx;
   opps[idx].currentSlide = 1;
   render();
+  const sn = opps[idx].data && opps[idx].data.snapshot;
+  if (sn && sn.hubspotId && (!sn.hubspot || Date.now() - (sn.hubspot.fetchedAt || 0) > HS_REFRESH_MS)) refreshFromHubspot(idx, true);
 }
 
 
@@ -3755,7 +3893,7 @@ ${buildStagePanel()}
     <input class="field-input" inputmode="numeric" placeholder="e.g. 381583483609" aria-label="HubSpot deal ID" value="${esc(s.hubspotId || '')}" onchange="setHubspotId(this.value)" onkeydown="if(event.key==='Enter')this.blur()">
     <div class="mod-note${s.hubspotId ? '' : ' warn'}">${s.hubspotId ? `<a href="${HUBSPOT_DEAL_URL}${esc(s.hubspotId)}" target="_blank" rel="noopener">Open in HubSpot</a> · syncs to HubSpot each Friday` : 'Not linked: this deal will not sync to HubSpot or the Sales Dashboard.'}</div>
   </div>
-  <div></div>
+  <div>${hubspotPanelHTML(s)}</div>
 </div>
 <div class="field-grid">
   <div>
@@ -6599,6 +6737,7 @@ function loadState() {
       opps = saved.opps.map(o => ({
         ...o,
         id: o.id || newOppId(),
+        _hsBusy: false, _hsMsg: '', _hsError: '',
         openMedd: new Set(o.openMedd || ['metrics']),
         // Ensure freshData fills any fields added since last save
         data: { ...freshData(), ...o.data,
