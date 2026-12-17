@@ -6930,6 +6930,28 @@ function playbkAfterBoot() {
   window.addEventListener('hashchange', openFromHash);
 }
 
+// Every call to Playbk's own /api routes carries the signed-in user's token,
+// so the server can check they are a Playbk member.
+(function () {
+  const plainFetch = window.fetch.bind(window);
+  window.fetch = async function (input, init) {
+    const u = typeof input === 'string' ? input : (input && input.url) || '';
+    if (sb && u.startsWith('/api/') && !u.startsWith('/api/config')) {
+      try {
+        const { data } = await sb.auth.getSession();
+        const tok = data && data.session && data.session.access_token;
+        if (tok) {
+          init = { ...(init || {}) };
+          const h = new Headers(init.headers || {});
+          h.set('Authorization', 'Bearer ' + tok);
+          init.headers = h;
+        }
+      } catch (e) { /* fall through without a token */ }
+    }
+    return plainFetch(input, init);
+  };
+})();
+
 async function cloudBoot() {
   let cfg = null;
   try {

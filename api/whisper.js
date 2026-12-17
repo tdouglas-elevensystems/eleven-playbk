@@ -1,9 +1,11 @@
+import { requireMember } from './_auth.js';
 export const config = { api: { bodyParser: false } };
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
+  if (!(await requireMember(req, res))) return;
 
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
