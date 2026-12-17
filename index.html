@@ -1108,6 +1108,7 @@ let showDashboard = false;   // legacy alias: Dashboard was merged into Pipeline
 let showPipeline = true;
 let showThemes = false;
 let dashSort = 'qual-desc';   // qual-desc | qual-asc | arr-desc | health-desc | recent
+let dashTerritory = 'all';    // all | <territory> | none
 let dashFirmType = 'all';     // all | <firmType value>
 let pipeSort = { key: 'forecast', dir: 'desc' };  // sortable pipeline columns
 
@@ -1177,52 +1178,72 @@ const MEDD = [
   }
 ];
 
-// Module pricing — Eleven Pricing Overview, November 2026 (Property bands smoothed so
-// the cost per property falls at every tier). Each module is priced by what the family
-// manages; the annual platform fee is the sum of the modules selected.
-const PRICE_LIST_VERSION = '2026-11';
+// Module pricing — Eleven pricing calculator, December 2026. Each module is priced by what
+// the family manages: Tiers 1-3 are flat; Enterprise (above the Tier 3 cap) is the Tier 3
+// price plus an add-on per unit, and the add-on drops to ENT_TAPER_RATE above the taper point.
+// The annual list subscription is the sum of the modules selected.
+const PRICE_LIST_VERSION = '2026-12';
 const MODULE_TIERS = {
   property: {
     label: 'Property', unit: 'properties', unitOne: 'property', question: 'Properties',
+    ent: { rate: 2000, taperAt: 50 },
     tiers: [
-      { tier: 'Tier 1', min: 1,  max: 3,    price: 15000 },
-      { tier: 'Tier 2', min: 4,  max: 6,    price: 27000 },
-      { tier: 'Tier 3', min: 7,  max: 10,   price: 40000 },
-      { tier: 'Tier 4', min: 11, max: 20,   price: 60000 },
-      { tier: 'Tier 5', min: 21, max: null, price: 80000 }
+      { tier: 'Tier 1',     min: 1,  max: 5,    price: 15000 },
+      { tier: 'Tier 2',     min: 6,  max: 10,   price: 27000 },
+      { tier: 'Tier 3',     min: 11, max: 20,   price: 40000 },
+      { tier: 'Enterprise', min: 21, max: null, price: 40000, ent: true }
     ]
   },
   financial: {
-    label: 'Financial', unit: 'financial entities', unitOne: 'financial entity', question: 'Financial entities',
+    label: 'Financial', unit: 'accounts / investments', unitOne: 'account / investment', question: 'Accounts',
+    ent: { rate: 250, taperAt: 500 },
     tiers: [
-      { tier: 'Tier 1', min: 1,   max: 50,   price: 25000 },
-      { tier: 'Tier 2', min: 51,  max: 100,  price: 40000 },
-      { tier: 'Tier 3', min: 101, max: 200,  price: 70000 },
-      { tier: 'Tier 4', min: 201, max: 400,  price: 100000 },
-      { tier: 'Tier 5', min: 401, max: null, price: 140000 }
+      { tier: 'Tier 1',     min: 1,   max: 75,   price: 25000 },
+      { tier: 'Tier 2',     min: 76,  max: 150,  price: 40000 },
+      { tier: 'Tier 3',     min: 151, max: 250,  price: 70000 },
+      { tier: 'Enterprise', min: 251, max: null, price: 70000, ent: true }
     ]
   },
   family: {
     label: 'Family', unit: 'trusts', unitOne: 'trust', question: 'Trusts',
+    ent: { rate: 2000, taperAt: 50 },
     tiers: [
-      { tier: 'Tier 1', min: 1,  max: 5,    price: 15000 },
-      { tier: 'Tier 2', min: 6,  max: 10,   price: 25000 },
-      { tier: 'Tier 3', min: 11, max: null, price: 40000 }
+      { tier: 'Tier 1',     min: 1,  max: 5,    price: 15000 },
+      { tier: 'Tier 2',     min: 6,  max: 10,   price: 25000 },
+      { tier: 'Tier 3',     min: 11, max: 20,   price: 40000 },
+      { tier: 'Enterprise', min: 21, max: null, price: 40000, ent: true }
     ]
   }
 };
-const IMPLEMENTATION_RATE = 0.20;   // one-time, % of GROSS first-year platform fees (before any discount)
-// Contract terms: a longer commitment takes a discount off the annual platform fees.
+const ENT_TAPER_RATE = 0.5;          // add-on rate above the taper point, as a share of the full add-on
+const MANAGED_SERVICES_RATE = 0.15;  // annual, % of LIST subscription, counted in ARR (per-deal toggle)
+const IMPLEMENTATION_RATE = 0.20;    // onboarding, one-time, % of LIST subscription (per-deal toggle)
+const MAX_DISCOUNT_PCT = 30;         // subscription discount cap; applies to subscription only
+// Contract term sets total contract value only; there is no term discount on this price list.
 const CONTRACT_TERMS = [
   { years: 1, discount: 0 },
-  { years: 2, discount: 5 },
-  { years: 3, discount: 10 }
+  { years: 2, discount: 0 },
+  { years: 3, discount: 0 }
 ];
 function termDef(years) { return CONTRACT_TERMS.find(t => t.years === Number(years)) || CONTRACT_TERMS[0]; }
 function termLabel(t) { return t.years === 1 ? '1 year' : `${t.years} years`; }
 
 function tierRange(t) { return t.max === null ? `${t.min}+` : (t.min === 1 && t.max > 1 ? `up to ${t.max}` : `${t.min}–${t.max}`); }
-function moduleTierLabel(t) { return `${t.tier} (${tierRange(t)}) · $${(t.price / 1000)}K`; }
+function moduleTierLabel(t, k) {
+  if (t.ent) return `${t.tier} (${t.min}+) · from $${t.price / 1000}K`;
+  return `${t.tier} (${tierRange(t)}) · $${(t.price / 1000)}K`;
+}
+// Annual list price of one module at a tier. Enterprise needs the count; without one it is the Tier 3 base.
+function modulePrice(k, tierName, count) {
+  const t = tierDef(k, tierName);
+  if (!t) return 0;
+  if (!t.ent) return t.price;
+  const n = Math.floor(Number(count)), e = MODULE_TIERS[k].ent, cap = t.min - 1;
+  if (!isFinite(n) || n <= cap) return t.price;
+  const taper = Math.max(e.taperAt, cap);
+  const full = Math.max(0, Math.min(n, taper) - cap), tapered = Math.max(0, n - taper);
+  return Math.round(t.price + full * e.rate + tapered * e.rate * ENT_TAPER_RATE);
+}
 function tierDef(k, tierName) { return MODULE_TIERS[k] ? MODULE_TIERS[k].tiers.find(x => x.tier === tierName) || null : null; }
 // The tier a count falls in, or null for a blank / non-positive count
 function tierForCount(k, n) {
@@ -1231,10 +1252,12 @@ function tierForCount(k, n) {
   return MODULE_TIERS[k].tiers.find(t => c >= t.min && (t.max === null || c <= t.max)) || null;
 }
 function moduleCount(s, k) { const c = parseInt(((s && s.counts) || {})[k], 10); return isFinite(c) && c > 0 ? c : null; }
-function modulesTotal(modules) {
-  const m = modules || {};
+// Accepts a snapshot (preferred: Enterprise uses its counts) or a bare modules object
+function modulesTotal(src) {
+  const isSnap = src && src.modules && typeof src.modules === 'object';
+  const m = (isSnap ? src.modules : src) || {};
   let total = 0;
-  Object.keys(MODULE_TIERS).forEach(k => { const t = tierDef(k, m[k]); if (t) total += t.price; });
+  Object.keys(MODULE_TIERS).forEach(k => { total += modulePrice(k, m[k], isSnap ? moduleCount(src, k) : null); });
   return total;
 }
 // Accepts a snapshot (preferred, includes counts) or a bare modules object
@@ -1246,39 +1269,45 @@ function modulesSummary(src) {
     return `${MODULE_TIERS[k].label} ${m[k]}${c ? ` (${c} ${c === 1 ? MODULE_TIERS[k].unitOne : MODULE_TIERS[k].unit})` : ''}`;
   });
   if (!parts.length) return '';
-  return `${parts.join(' · ')} — $${(modulesTotal(m) / 1000)}K`;
+  return `${parts.join(' · ')} — $${(modulesTotal(isSnap ? src : m) / 1000)}K`;
 }
-// Pricing breakdown: gross platform fees → discount/credit → net platform fees (= ARR)
-// Term discount and deal discount/credit both come off gross. Implementation is 20% of GROSS
-// first-year platform fees, charged once regardless of term. TCV = ARR × years + implementation.
-// (legacy note) → implementation fee (one-time). The discount/credit is free text per deal:
-// "10%" takes a percentage off gross; "$5K" / "5000" takes a fixed amount off. Capped at gross.
+// Pricing breakdown (matches the Eleven pricing calculator):
+// list subscription (gross) → subscription discount (max 30%) → net subscription
+// + managed services (15% of LIST, optional) = ARR. Onboarding = 20% of LIST, one-time, optional.
+// Year one = ARR + onboarding. TCV = ARR × years + onboarding.
+// The discount field takes a percentage ("10%" or "10"). Legacy dollar credits ("$5K") are
+// converted to the equivalent percentage of list. Anything above 30% is capped.
 function parseDiscount(raw, gross) {
   const t = String(raw == null ? '' : raw).trim();
-  if (!t) return { amount: 0, pct: 0 };
-  if (/%\s*$/.test(t)) {
-    const pct = Math.max(0, Math.min(100, parseFloat(t) || 0));
-    return { amount: Math.round(gross * pct / 100), pct };
-  }
-  return { amount: Math.min(gross, Math.max(0, parseTargetArr(t))), pct: 0 };
+  if (!t) return { amount: 0, pct: 0, capped: false };
+  let pct;
+  if (/%\s*$/.test(t) || (/^\d+(\.\d+)?$/.test(t) && parseFloat(t) <= 100)) pct = parseFloat(t) || 0;
+  else pct = gross ? parseTargetArr(t) / gross * 100 : 0;
+  pct = Math.max(0, pct);
+  const capped = pct > MAX_DISCOUNT_PCT;
+  pct = Math.min(MAX_DISCOUNT_PCT, pct);
+  return { amount: Math.round(gross * pct / 100), pct: Math.round(pct * 10) / 10, capped };
 }
 function pricingBreakdown(snapshot) {
   const s = snapshot || {};
-  const gross = modulesTotal(s.modules);
+  const gross = modulesTotal(s);
   // Legacy: the old fixed % dropdown, if a deal hasn't been migrated yet
   const raw = (s.discountCredit != null && String(s.discountCredit).trim() !== '')
     ? s.discountCredit
     : (Number(s.platformDiscount) ? s.platformDiscount + '%' : '');
   const term = termDef(s.term);
-  const termDiscount = Math.round(gross * term.discount / 100);
-  const { amount: dealDisc, pct: discPct } = parseDiscount(raw, gross);
-  const discount = Math.min(gross - termDiscount, dealDisc);
-  const net = gross - termDiscount - discount;
-  const implementation = Math.round(gross * IMPLEMENTATION_RATE);
-  return { gross, term: term.years, termPct: term.discount, termDiscount, discPct, discount, net, implementation,
+  const { amount: discount, pct: discPct, capped } = parseDiscount(raw, gross);
+  const netSub = gross - discount;
+  const managedOn = s.managedServices !== false, onboardingOn = s.onboarding !== false;
+  const managed = managedOn ? Math.round(gross * MANAGED_SERVICES_RATE) : 0;
+  const net = netSub + managed;   // ARR
+  const implementation = onboardingOn ? Math.round(gross * IMPLEMENTATION_RATE) : 0;
+  return { gross, term: term.years, termPct: 0, termDiscount: 0, discPct, discount, capped, netSub,
+           managedOn, managed, onboardingOn, net, implementation,
            total: net + implementation, tcv: net * term.years + implementation,
            discountLabel: (s.discountLabel || '').trim() };
 }
+function setPriceOpt(key, on) { d().snapshot[key] = !!on; markCoachingStale(); renderCurrentSlide(); }
 // Modules whose selected tier disagrees with the entered count
 function pricingMismatches(s) {
   const out = [];
@@ -1313,36 +1342,70 @@ function setModuleTier(k, tier) {
 }
 function setTerm(y) { d().snapshot.term = y; markCoachingStale(); renderCurrentSlide(); }
 function useCountTier(k) { const s = d().snapshot; const t = tierForCount(k, moduleCount(s, k)); if (t) setModuleTier(k, t.tier); }
-// Move a saved deal onto the current price list. Tier names are kept where the band
-// still exists; Family's old five tiers are mapped by their lowest trust count. Anything
-// whose band moved is flagged so the AE confirms the count.
+// Move a saved deal onto the current price list. Modules with a count are re-tiered from
+// the count. Modules with only a tier name are mapped by the lowest count of their old band
+// and flagged so the AE confirms the count. Dollar credits become a percentage of list.
+const OLD_TIER_MINS = {
+  '2026-11': { property: { 'Tier 1': 1, 'Tier 2': 4, 'Tier 3': 7, 'Tier 4': 11, 'Tier 5': 21 },
+               financial: { 'Tier 1': 1, 'Tier 2': 51, 'Tier 3': 101, 'Tier 4': 201, 'Tier 5': 401 },
+               family: { 'Tier 1': 1, 'Tier 2': 6, 'Tier 3': 11 } },
+  legacy:    { family: { 'Tier 1': 1, 'Tier 2': 2, 'Tier 3': 4, 'Tier 4': 7, 'Tier 5': 9 } }
+};
 function migratePricing(sn) {
   if (sn.priceList === PRICE_LIST_VERSION) return;
   if (!sn.modules) sn.modules = {};
   if (!sn.counts) sn.counts = {};
-  const check = [];
+  const from = sn.priceList === '2026-11' ? '2026-11' : 'legacy';
+  const check = (sn.pricingCheck || []).slice();
   Object.keys(MODULE_TIERS).forEach(k => {
     const c = moduleCount(sn, k);
     if (c) { const t = tierForCount(k, c); if (t) sn.modules[k] = t.tier; return; }
     const sel = sn.modules[k];
-    if (!sel) return;
-    if (k === 'family') {
-      const oldMin = { 'Tier 1': 1, 'Tier 2': 2, 'Tier 3': 4, 'Tier 4': 7, 'Tier 5': 9 }[sel];
-      const t = oldMin ? tierForCount('family', oldMin) : null;
-      sn.modules.family = t ? t.tier : '';
-      check.push('family');
-    } else if (k === 'property' && (sel === 'Tier 2' || sel === 'Tier 3')) {
-      check.push('property');   // 6 properties moved from Tier 3 to Tier 2
-    }
+    if (!sel || sel === 'Enterprise') { if (sel) check.push(k); return; }
+    const mins = (OLD_TIER_MINS[from] && OLD_TIER_MINS[from][k]) || OLD_TIER_MINS['2026-11'][k];
+    const t = mins[sel] ? tierForCount(k, mins[sel]) : null;
+    sn.modules[k] = t ? t.tier : '';
+    check.push(k);
   });
-  if (check.length) sn.pricingCheck = check;
+  // One subscription discount, as a % of list, capped at 30%
+  const raw = String(sn.discountCredit == null ? '' : sn.discountCredit).trim();
+  if (raw && !/%\s*$/.test(raw)) {
+    const gross = modulesTotal(sn);
+    const { pct } = parseDiscount(raw, gross);
+    sn.discountCredit = pct ? pct + '%' : '';
+    if (raw && sn.discountLabel && !/\(was /.test(sn.discountLabel)) sn.discountLabel = sn.discountLabel + ' (was ' + raw + ')';
+  }
+  if (sn.managedServices == null) sn.managedServices = true;
+  if (sn.onboarding == null) sn.onboarding = true;
+  const uniq = [...new Set(check)];
+  if (uniq.length) sn.pricingCheck = uniq; else delete sn.pricingCheck;
   sn.priceList = PRICE_LIST_VERSION;
 }
+
+// State / region, in HubSpot's company State/Region format (full state name), and the
+// territory derived from it. Companies outside the US use 'Outside US' plus a country.
+const US_STATES = ['Alabama','Alaska','Arizona','Arkansas','California','Colorado','Connecticut','Delaware','District of Columbia','Florida','Georgia','Hawaii','Idaho','Illinois','Indiana','Iowa','Kansas','Kentucky','Louisiana','Maine','Maryland','Massachusetts','Michigan','Minnesota','Mississippi','Missouri','Montana','Nebraska','Nevada','New Hampshire','New Jersey','New Mexico','New York','North Carolina','North Dakota','Ohio','Oklahoma','Oregon','Pennsylvania','Rhode Island','South Carolina','South Dakota','Tennessee','Texas','Utah','Vermont','Virginia','Washington','West Virginia','Wisconsin','Wyoming'];
+const OUTSIDE_US = 'Outside US';
+const TERRITORIES = ['West', 'Central', 'Northeast', 'Southeast', 'International'];
+const TERRITORY_STATES = {
+  West:      ['Alaska','Arizona','California','Colorado','Hawaii','Idaho','Montana','Nevada','New Mexico','Oregon','Utah','Washington','Wyoming'],
+  Central:   ['Illinois','Indiana','Iowa','Kansas','Michigan','Minnesota','Missouri','Nebraska','North Dakota','Ohio','Oklahoma','South Dakota','Texas','Wisconsin'],
+  Northeast: ['Connecticut','Delaware','District of Columbia','Maine','Maryland','Massachusetts','New Hampshire','New Jersey','New York','Pennsylvania','Rhode Island','Vermont'],
+  Southeast: ['Alabama','Arkansas','Florida','Georgia','Kentucky','Louisiana','Mississippi','North Carolina','South Carolina','Tennessee','Virginia','West Virginia']
+};
+function territoryOf(s) {
+  const st = ((s && s.state) || '').trim();
+  if (!st) return '';
+  if (st === OUTSIDE_US) return 'International';
+  const k = Object.keys(TERRITORY_STATES).find(r => TERRITORY_STATES[r].some(x => x.toLowerCase() === st.toLowerCase()));
+  return k || '';
+}
+function setOppState(v) { const s = d().snapshot; s.state = v; if (v !== OUTSIDE_US) s.country = ''; renderCurrentSlide(); }
 
 function freshData() {
   // updatedAt tracked separately on the opp object, not inside data
   return {
-    snapshot:     { firmName: '', firmType: '', modules: { property: '', financial: '', family: '' }, counts: { property: '', financial: '', family: '' }, term: 1, priceList: PRICE_LIST_VERSION, contactCount: '', healthStatus: '', journey: '', source: '', referrer: '', discountCredit: '', discountLabel: '', renewalQ: '', notes: '', stakeholderGaps: '' },
+    snapshot:     { firmName: '', firmType: '', modules: { property: '', financial: '', family: '' }, counts: { property: '', financial: '', family: '' }, term: 1, priceList: PRICE_LIST_VERSION, managedServices: true, onboarding: true, state: '', country: '', contactCount: '', healthStatus: '', journey: '', source: '', referrer: '', discountCredit: '', discountLabel: '', renewalQ: '', notes: '', stakeholderGaps: '' },
     stakeholders: [],
     edges: [],
     accountpov:   { whyChange: '', whyNow: '', whyUs: '', whatSolution: '', objective1: '', obj1date: '', objective2: '', obj2date: '', objective3: '', obj3date: '' },
@@ -2591,8 +2654,8 @@ function parseTargetArr(raw) {
   return isFinite(n) ? Math.round(n * mult) : 0;
 }
 
-// Pipeline ARR = net annual platform fees from the Snapshot pricing (modules − discount/credit).
-// Implementation is one-time, tracked separately and never counted as ARR.
+// Pipeline ARR = net subscription (list − discount) + managed services, from the Snapshot pricing.
+// Onboarding (implementation) is one-time, tracked separately and never counted as ARR.
 function oppARR(a) {
   return pricingBreakdown(a && a.data ? a.data.snapshot : null).net;
 }
@@ -3135,7 +3198,8 @@ function togglePipeClosed() { pipeClosedOpen = !pipeClosedOpen; renderCurrentSli
 function buildPipelinePage() {
   if (opps.length === 0) return buildOnboarding();
   const FIRM_TYPES = ['Single-family office', 'Multi-family office', 'Institutional WM', 'RIA', 'Private bank'];
-  const matchesFirm = a => dashFirmType === 'all' || ((a.data && a.data.snapshot && a.data.snapshot.firmType) || '') === dashFirmType;
+  const matchesFirm = a => (dashFirmType === 'all' || ((a.data && a.data.snapshot && a.data.snapshot.firmType) || '') === dashFirmType)
+    && (dashTerritory === 'all' || territoryOf(a.data && a.data.snapshot) === (dashTerritory === 'none' ? '' : dashTerritory));
   const all = opps.map((a, i) => ({ a, i })).filter(o => matchesFirm(o.a));
   const open = all.filter(o => isOpenDeal(o.a));
   const closed = all.filter(o => !o.a.archived && isClosed(o.a));
@@ -3181,6 +3245,11 @@ function buildPipelinePage() {
   <select class="dash-firm-select" aria-label="Segment" onchange="setDashFirmType(this.value)">
     <option value="all"${dashFirmType === 'all' ? ' selected' : ''}>All segments</option>
     ${FIRM_TYPES.map(t => `<option value="${esc(t)}"${dashFirmType === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+  </select>
+  <select class="dash-firm-select" aria-label="Territory" onchange="setDashTerritory(this.value)">
+    <option value="all"${dashTerritory === 'all' ? ' selected' : ''}>All territories</option>
+    ${TERRITORIES.map(t => `<option value="${t}"${dashTerritory === t ? ' selected' : ''}>${t}</option>`).join('')}
+    <option value="none"${dashTerritory === 'none' ? ' selected' : ''}>No state set</option>
   </select>
   <span class="view-toggle" role="group" aria-label="View">
     <button class="dash-sort-pill${pipeView === 'table' ? ' active' : ''}" onclick="setPipeView('table')">Table</button>
@@ -3233,9 +3302,9 @@ function buildPipelinePage() {
     const slips = (dl.slips || []).length;
     const fcTitle = fs.source === 'ae' ? `Your call${dl.fcReason ? ': ' + dl.fcReason : ' (no reason given)'}` : fs.source === 'stage' ? 'Stage default' : 'From MEDDPICC (no stage set)';
     return `<tr onclick="openOpp(${i})">
-  <td><div class="log-name">${esc(a.name)}</div><div class="log-sub">${esc(s.firmType || '—')}${s.journey ? ' · ' + esc(s.journey) : ''}${sourceLabel(s) ? ' · ' + esc(sourceLabel(s)) : ''}</div></td>
+  <td><div class="log-name">${esc(a.name)}</div><div class="log-sub">${esc(s.firmType || '—')}${s.journey ? ' · ' + esc(s.journey) : ''}${sourceLabel(s) ? ' · ' + esc(sourceLabel(s)) : ''}${territoryOf(s) ? ' · ' + esc(territoryOf(s)) : ''}</div></td>
   <td>${stageSelectHTML(a, i)}${dl.stage && inDays !== null ? `<div class="days-in">${inDays}d in stage</div>` : ''}</td>
-  <td><div class="log-arr">${oppARR(a) ? fmtARR(oppARR(a)) : '—'}</div>${pricingBreakdown(s).discount ? `<div class="log-sub" title="${esc(pricingBreakdown(s).discountLabel || 'Discount / credit')}">after ${fmtARR(pricingBreakdown(s).discount)} off</div>` : ''}</td>
+  <td><div class="log-arr">${oppARR(a) ? fmtARR(oppARR(a)) : '—'}</div>${pricingBreakdown(s).discount ? `<div class="log-sub" title="${esc(pricingBreakdown(s).discountLabel || 'Subscription discount')}">after ${pricingBreakdown(s).discPct}% off</div>` : ''}</td>
   <td><div class="log-arr">${oppImpl(a) ? fmtARR(oppImpl(a)) : '—'}</div></td>
   <td><span class="log-next">${esc(s.renewalQ || '—')}</span>${slips ? `<span class="slip-tag" title="Close date pushed ${slips} time${slips > 1 ? 's' : ''}">↻${slips}</span>` : ''}</td>
   <td><div class="log-medd">${m.yes}/${m.total}</div><div class="log-medd-bar"><div class="log-medd-fill" style="width:${pct}%"></div></div></td>
@@ -3372,6 +3441,7 @@ function oppCardHTML(a, idx, review) {
 
 function setDashSort(key) { dashSort = key; renderCurrentSlide(); }
 function setDashFirmType(v) { dashFirmType = v; renderCurrentSlide(); }
+function setDashTerritory(v) { dashTerritory = v; renderCurrentSlide(); }
 
 function buildOnboarding() {
   return `<div class="onboarding">
@@ -3615,6 +3685,21 @@ ${buildStagePanel()}
 </div>
 <div class="field-grid">
   <div>
+    <div class="field-label">State / region <span class="fmt-hint">matches HubSpot company State/Region</span></div>
+    <select class="field-input" aria-label="State or region" onchange="setOppState(this.value)">
+      <option value="">Select…</option>
+      ${US_STATES.map(v => `<option ${(s.state || '').toLowerCase() === v.toLowerCase() ? 'selected' : ''}>${v}</option>`).join('')}
+      <option ${s.state === OUTSIDE_US ? 'selected' : ''}>${OUTSIDE_US}</option>
+    </select>
+    ${s.state === OUTSIDE_US ? `<input class="field-input" style="margin-top:6px" data-f="snapshot.country" placeholder="Country" aria-label="Country" value="${esc(s.country || '')}">` : ''}
+  </div>
+  <div>
+    <div class="field-label">Territory <span class="fmt-hint">set by state</span></div>
+    <div class="field-input" style="background:var(--bg-tertiary);color:var(--text-secondary);cursor:default">${territoryOf(s) || '—'}</div>
+  </div>
+</div>
+<div class="field-grid">
+  <div>
     <div class="field-label">Key contacts <span class="fmt-hint">from Stakeholders</span></div>
     <div class="field-input" style="background:var(--bg-tertiary);color:var(--text-secondary);cursor:default">${(d().stakeholders || []).filter(st => (st.name || '').trim()).length}</div>
   </div>
@@ -3632,19 +3717,21 @@ ${buildStagePanel()}
     const want = cnt ? tierForCount(k, cnt) : null;
     const off = want && sel && sel !== want.tier;
     const flagged = (s.pricingCheck || []).includes(k) && !cnt;
+    const entNoCount = sel === 'Enterprise' && !cnt;
     return `<div>
     <div class="field-label">Eleven ${M.label}</div>
     <div class="mod-pick">
       <input class="field-input mod-count" inputmode="numeric" value="${cnt || ''}" placeholder="${esc(M.question)}" aria-label="Number of ${esc(M.unit)}" onchange="setModuleCount('${k}', this.value)" onkeydown="if(event.key==='Enter')this.blur()">
       <select class="field-input" aria-label="Eleven ${M.label} tier" onchange="setModuleTier('${k}', this.value)">
         <option value="">Not included</option>
-        ${M.tiers.map(t => `<option value="${t.tier}" ${sel === t.tier ? 'selected' : ''}>${moduleTierLabel(t)}</option>`).join('')}
+        ${M.tiers.map(t => `<option value="${t.tier}" ${sel === t.tier ? 'selected' : ''}>${moduleTierLabel(t, k)}</option>`).join('')}
       </select>
     </div>
-    <div class="mod-note${off || flagged ? ' warn' : ''}">${
+    <div class="mod-note${off || flagged || entNoCount ? ' warn' : ''}">${
       off ? `${cnt} ${cnt === 1 ? M.unitOne : M.unit} is ${want.tier}. <button class="link-btn" style="margin-left:2px" onclick="useCountTier('${k}')">Use ${want.tier}</button>`
       : flagged ? `Price list changed. Enter the number of ${M.unit} to confirm the tier.`
-      : cnt && sel ? `${cnt} ${cnt === 1 ? M.unitOne : M.unit} · $${(tierDef(k, sel).price / cnt).toLocaleString(undefined, { maximumFractionDigits: 0 })} each`
+      : entNoCount ? `Enter the number of ${M.unit} to price Enterprise. Showing the Tier 3 base.`
+      : cnt && sel ? `${cnt} ${cnt === 1 ? M.unitOne : M.unit} · $${modulePrice(k, sel, cnt).toLocaleString()} · $${(modulePrice(k, sel, cnt) / cnt).toLocaleString(undefined, { maximumFractionDigits: 0 })} each`
       : `Priced by ${M.unit}`}</div>
   </div>`;
   }).join('')}
@@ -3658,24 +3745,32 @@ ${(() => {
   return `<div class="field-full" style="margin-top:8px">
   <div class="field-label" style="margin-bottom:4px">Pricing <span class="fmt-hint">${modulesSummary(s) ? esc(modulesSummary(s).split(' — ')[0]) : 'enter counts or pick tiers above'}</span></div>
   <div class="field-input" style="background:var(--bg-tertiary);cursor:default;height:auto;padding:8px 12px">
-    ${row('Platform fees (gross, annual)', b.gross)}
+    ${row('List subscription (annual)', b.gross)}
     <div class="disc-line">
-      <span style="font-size:13px;color:var(--text-secondary)">Contract term</span>
+      <input class="disc-label" data-f="snapshot.discountLabel" value="${esc(s.discountLabel || '')}" placeholder="Subscription discount" aria-label="Discount description">
       <span class="disc-right">
-        <span class="chip-group" style="margin:0" role="group" aria-label="Contract term">${CONTRACT_TERMS.map(t => `<button class="chip${b.term === t.years ? ' sel-blue' : ''}" onclick="setTerm(${t.years})">${termLabel(t)}${t.discount ? ' · ' + t.discount + '% off' : ''}</button>`).join('')}</span>
-        <span class="disc-val">${b.termDiscount ? '–$' + b.termDiscount.toLocaleString() : '—'}</span>
-      </span>
-    </div>
-    <div class="disc-line">
-      <input class="disc-label" data-f="snapshot.discountLabel" value="${esc(s.discountLabel || '')}" placeholder="Discount / credit" aria-label="Discount or credit description">
-      <span class="disc-right">
-        <input class="disc-amt" data-f="snapshot.discountCredit" value="${esc(s.discountCredit != null && String(s.discountCredit).trim() !== '' ? s.discountCredit : (Number(s.platformDiscount) ? s.platformDiscount + '%' : ''))}" placeholder="10% or $5K" aria-label="Discount or credit amount">
+        <input class="disc-amt" data-f="snapshot.discountCredit" value="${esc(s.discountCredit != null && String(s.discountCredit).trim() !== '' ? s.discountCredit : (Number(s.platformDiscount) ? s.platformDiscount + '%' : ''))}" placeholder="0–30%" aria-label="Subscription discount percent, up to 30">
         <span class="disc-val">${b.discount ? '–$' + b.discount.toLocaleString() : '—'}</span>
       </span>
     </div>
-    ${row('ARR (net annual platform fees)', b.net, { border: true, bold: true })}
-    ${row('Implementation (20% of gross year-one platform fees, one-time)', b.implementation)}
-    ${row('Year-one contract value', b.total, { border: true })}
+    ${b.capped ? `<div class="mod-note warn" style="margin:0 0 4px">Discount is capped at ${MAX_DISCOUNT_PCT}% of list subscription.</div>` : ''}
+    ${b.discount ? row(`Net subscription (${b.discPct}% off)`, b.netSub) : ''}
+    <div class="disc-line">
+      <label style="font-size:13px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ${b.managedOn ? 'checked' : ''} onchange="setPriceOpt('managedServices', this.checked)"> Managed services (15% of list, annual)</label>
+      <span class="disc-val" style="color:var(--text-primary)">${b.managed ? '$' + b.managed.toLocaleString() : '—'}</span>
+    </div>
+    ${row('ARR (net subscription + managed services)', b.net, { border: true, bold: true })}
+    <div class="disc-line">
+      <label style="font-size:13px;color:var(--text-secondary);display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" ${b.onboardingOn ? 'checked' : ''} onchange="setPriceOpt('onboarding', this.checked)"> Onboarding (20% of list, one-time)</label>
+      <span class="disc-val" style="color:var(--text-primary)">${b.implementation ? '$' + b.implementation.toLocaleString() : '—'}</span>
+    </div>
+    ${row('Year-one invoice', b.total, { border: true })}
+    <div class="disc-line">
+      <span style="font-size:13px;color:var(--text-secondary)">Contract term</span>
+      <span class="disc-right">
+        <span class="chip-group" style="margin:0" role="group" aria-label="Contract term">${CONTRACT_TERMS.map(t => `<button class="chip${b.term === t.years ? ' sel-blue' : ''}" onclick="setTerm(${t.years})">${termLabel(t)}</button>`).join('')}</span>
+      </span>
+    </div>
     ${b.term > 1 ? row(`Total contract value (${b.term} years)`, b.tcv, { bold: true }) : ''}
   </div>
 </div>`;
@@ -4413,8 +4508,8 @@ function exportPlan() {
   csv += csvRow(['ELEVEN SYSTEMS — OPPORTUNITY PLAN EXPORT', 'Generated: ' + new Date().toLocaleDateString()]);
   csv += '\r\n';
   csv += csvRow([
-    'Opportunity', 'Type', 'Source', 'Referred By', 'Properties', 'Property Tier', 'Financial Entities', 'Financial Tier', 'Trusts', 'Family Tier', 'Base Annual Price', 'Stage', 'Deal Type', 'Health',
-    'Contract Term (yrs)', 'Discount / Credit', 'ARR (Net)', 'Implementation Fee', 'Total Contract Value', 'Renewal / Close',
+    'Opportunity', 'Type', 'Source', 'Referred By', 'State/Region', 'Country', 'Territory', 'Properties', 'Property Tier', 'Accounts / Investments', 'Financial Tier', 'Trusts', 'Family Tier', 'List Subscription', 'Stage', 'Deal Type', 'Health',
+    'Contract Term (yrs)', 'Subscription Discount', 'Managed Services', 'ARR (Net)', 'Onboarding Fee', 'Total Contract Value', 'Renewal / Close',
     'Forecast', 'MEDDPICC Evidence', 'Forecast Reason', 'Close Pushes', 'MEDDPICC Score', 'MEDDPICC %', 'Weak Blockers',
     'Why Change', 'Why Now', 'Why Eleven', 'Solution / Value',
     'Incumbents', 'Competitive Strategy',
@@ -4448,11 +4543,11 @@ function exportPlan() {
     const eb       = a.data.stakeholders.find(st => st.role === 'Economic buyer');
 
     csv += csvRow([
-      a.name, s.firmType, s.source || '', s.referrer || '',
+      a.name, s.firmType, s.source || '', s.referrer || '', s.state || '', s.country || '', territoryOf(s),
       moduleCount(s, 'property') || '', (s.modules || {}).property || '', moduleCount(s, 'financial') || '', (s.modules || {}).financial || '', moduleCount(s, 'family') || '', (s.modules || {}).family || '',
-      modulesTotal(s.modules) ? '$' + modulesTotal(s.modules) : '',
+      modulesTotal(s) ? '$' + modulesTotal(s) : '',
       stageName(dealOf(a).stage), s.journey, s.healthStatus,
-      pricingBreakdown(s).term, pricingBreakdown(s).discount ? ((s.discountLabel ? s.discountLabel + ': ' : '') + '$' + pricingBreakdown(s).discount) : '', '$' + oppARR(a), '$' + oppImpl(a), '$' + pricingBreakdown(s).tcv, s.renewalQ,
+      pricingBreakdown(s).term, pricingBreakdown(s).discount ? ((s.discountLabel ? s.discountLabel + ': ' : '') + pricingBreakdown(s).discPct + '% ($' + pricingBreakdown(s).discount + ')') : '', pricingBreakdown(s).managed ? '$' + pricingBreakdown(s).managed : '', '$' + oppARR(a), '$' + oppImpl(a), '$' + pricingBreakdown(s).tcv, s.renewalQ,
       forecastStatus(a).cat, fc, dealOf(a).fcReason || '', (dealOf(a).slips || []).length, yes + '/' + total, Math.round(pct * 100) + '%', weakBlockers || 'None',
       p.whyChange, p.whyNow, p.whyUs, p.whatSolution,
       o.incumbents, o.competitiveStrategy,
@@ -4555,8 +4650,10 @@ function buildLogEntry(a) {
     id:          a.id || (a.id = Date.now() + '_' + Math.random().toString(36).slice(2)),
     name:        a.name,
     firmType:    s.firmType    || '',
-    aum:         modulesTotal(s.modules) ? '$' + (modulesTotal(s.modules) / 1000) + 'K' : '',
-    arr:         modulesTotal(s.modules),
+    aum:         modulesTotal(s) ? '$' + (modulesTotal(s) / 1000) + 'K' : '',
+    arr:         modulesTotal(s),
+    state:       s.state || '',
+    territory:   territoryOf(s),
     modules:     Object.assign({}, s.modules),
     currentArr:  s.currentArr  || '',
     targetArr:   s.targetArr   || '',
@@ -5115,20 +5212,21 @@ function proposalPlanBlock() {
   const mods = Object.keys(MODULE_TIERS).map(k => {
     const t = MODULE_TIERS[k].tiers.find(x => x.tier === (sn.modules || {})[k]);
     const c = moduleCount(sn, k);
-    return `- ${MODULE_TIERS[k].label}: ${t ? `${t.tier} (${tierRange(t)} ${MODULE_TIERS[k].unit}) $${t.price.toLocaleString()}${c ? `, entered count ${c}` : ''}` : 'not selected'}`;
+    return `- ${MODULE_TIERS[k].label}: ${t ? `${t.tier} (${tierRange(t)} ${MODULE_TIERS[k].unit}) $${modulePrice(k, t.tier, c).toLocaleString()}${c ? `, entered count ${c}` : ''}` : 'not selected'}`;
   }).join('\n');
-  const tierTable = Object.keys(MODULE_TIERS).map(k => `- ${MODULE_TIERS[k].label} (field snapshot.modules.${k}): ` + MODULE_TIERS[k].tiers.map(t => `${t.tier} ${t.max === null ? t.min + '+' : t.min + '–' + t.max} = $${t.price / 1000}K`).join('; ')).join('\n');
+  const tierTable = Object.keys(MODULE_TIERS).map(k => `- ${MODULE_TIERS[k].label} (field snapshot.modules.${k}): ` + MODULE_TIERS[k].tiers.map(t => t.ent ? `Enterprise ${t.min}+ = $${t.price / 1000}K + $${MODULE_TIERS[k].ent.rate} per unit above ${t.min - 1}, half that above ${MODULE_TIERS[k].ent.taperAt}` : `${t.tier} ${t.max === null ? t.min + '+' : t.min + '–' + t.max} = $${t.price / 1000}K`).join('; ')).join('\n');
   const rows = (d().map.rows || []).filter(r => (r.action || '').trim());
   return `PRICE LIST (the only valid tiers and prices):
 ${tierTable}
-PRICING RULES: each module's tier is set by the count it is priced on (properties, financial entities, trusts). Contract terms: ${CONTRACT_TERMS.map(t => termLabel(t) + (t.discount ? ' = ' + t.discount + '% off annual platform fees' : ' = list price')).join('; ')}. Term discount and any deal discount both come off the gross annual platform total. ARR = gross − term discount − deal discount. Implementation = 20% of GROSS first-year platform fees, before any discount, charged once regardless of term. Year-one cost = ARR + implementation. Total contract value = ARR × years + implementation. There are no per-seat fees.
+PRICING RULES: each module's tier is set by the count it is priced on (properties, accounts / investments, trusts). List subscription = sum of module prices. One subscription discount, at most 30%, applies to subscription only. Net subscription = list − discount. Managed services = 15% of LIST subscription, annual, included in ARR when on. ARR = net subscription + managed services. Onboarding (implementation) = 20% of LIST subscription, one-time. Year one = ARR + onboarding. Contract term has no discount; total contract value = ARR × years + onboarding. There are no per-seat fees.
 
 PRICING CURRENTLY ON THE PLAN:
 ${mods}
 - Annual platform total: $${b.gross.toLocaleString()}
-- Contract term: ${termLabel(termDef(b.term))}${b.termDiscount ? ` (−$${b.termDiscount.toLocaleString()} term discount)` : ''}
-- Discount / credit: ${b.discount ? `${b.discountLabel || 'Discount'} ${sn.discountCredit || ''} = −$${b.discount.toLocaleString()}` : 'none'}
-- ARR: $${b.net.toLocaleString()} · Implementation: $${b.implementation.toLocaleString()} · Year one: $${b.total.toLocaleString()} · TCV: $${b.tcv.toLocaleString()}
+- Contract term: ${termLabel(termDef(b.term))}
+- Subscription discount: ${b.discount ? `${b.discPct}% = −$${b.discount.toLocaleString()}` : 'none'} · Net subscription: $${b.netSub.toLocaleString()}
+- Managed services: ${b.managedOn ? '$' + b.managed.toLocaleString() : 'not included'}
+- ARR: $${b.net.toLocaleString()} · Onboarding: ${b.onboardingOn ? '$' + b.implementation.toLocaleString() : 'not included'} · Year one: $${b.total.toLocaleString()} · TCV: $${b.tcv.toLocaleString()}
 
 CLOSE DATE ON THE PLAN: ${sn.renewalQ || 'not set'}
 MUTUAL ACTION PLAN ROWS ALREADY ON THE PLAN:
@@ -5151,8 +5249,8 @@ ${docText}
 Work through these checks:
 1. PRICING. Read the modules, tiers, prices, discount, implementation and totals in the proposal. Check them against the PRICE LIST and PRICING RULES, and recompute the arithmetic. Any arithmetic error, a price that doesn't match the list, or an implementation fee that breaks the rule → type "issue" (no apply), stating the correct figure.
    If the proposal's modules/tiers or discount differ from PRICING CURRENTLY ON THE PLAN, and the proposal is internally consistent, offer to update the plan:
-   - module tier: type "pricing", apply.field "snapshot.modules.financial" | "snapshot.modules.property" | "snapshot.modules.family", apply.value "Tier N"
-   - discount: type "pricing", apply.field "snapshot.discountCredit", apply.value like "20%" or "$14K"
+   - module tier: type "pricing", apply.field "snapshot.modules.financial" | "snapshot.modules.property" | "snapshot.modules.family", apply.value "Tier 1" | "Tier 2" | "Tier 3" | "Enterprise"
+   - discount: type "pricing", apply.field "snapshot.discountCredit", apply.value a percentage like "20%" (max 30%)
    - contract term: type "pricing", apply.field "snapshot.term", apply.value "1", "2" or "3"
 2. COMMITMENTS. For each dated commitment / next step in the proposal that is NOT already in MUTUAL ACTION PLAN ROWS: type "action", apply.field "map.row", apply.value "Action | Seller owner | Customer owner | mm/dd/yy" (leave an owner empty if it belongs only to the other side; "Rafferty & Eleven" style means both). If the contract-signature date differs from CLOSE DATE ON THE PLAN: type "action", apply.field "snapshot.renewalQ", apply.value "mm/dd/yy".
 3. PEOPLE. Customer-side people named in the proposal who are not in CURRENT STAKEHOLDERS: type "stakeholder", apply.field "stakeholder.new", apply.value "Full Name | Title | Role | Sentiment | short note" (Role one of Economic buyer, Evaluator, Champion, Coach, Blocker, Neutral; Sentiment one of Advocate, Neutral, Risk; leave unknown parts empty). Seller-side people are NEVER stakeholders.
@@ -5505,13 +5603,13 @@ function resolveFindingTarget(f, data) {
   }
   if (/^snapshot\.modules\.(financial|property|family)$/.test(field)) {
     const k = field.split('.')[2];
-    const m = String(value || '').match(/tier\s*([1-5])/i);
+    const m = String(value || '').match(/tier\s*([1-3])|enterprise/i);
     if (!m) return null;
-    const tier = 'Tier ' + m[1];
+    const tier = m[1] ? 'Tier ' + m[1] : 'Enterprise';
     if (((data.snapshot && data.snapshot.modules) || {})[k] === tier) return null;
     const t = tierDef(k, tier);
     if (!t) return null;
-    return { kind: 'module', mod: k, value: tier, label: `${MODULE_TIERS[k].label} module → ${tier} ($${t.price / 1000}K)` };
+    return { kind: 'module', mod: k, value: tier, label: `${MODULE_TIERS[k].label} module → ${tier} ($${t.price / 1000}K${t.ent ? ' base' : ''})` };
   }
   if (field === 'snapshot.term') {
     const y = parseInt(String(value || ''), 10);
@@ -5886,7 +5984,7 @@ function oppDraftContext() {
     return `- ${c.date || ''} ${c.kind && c.kind !== 'Call' ? '[' + c.kind + '] ' : ''}${c.summary || ''}${acc.length ? '\n  accepted: ' + acc.join('; ') : ''}`;
   });
   return `FIRM: ${s.firmName || opp().name} | Type: ${s.firmType || 'unknown'} | Source: ${s.source || 'unknown'}${s.referrer ? ' (referred by ' + s.referrer + ')' : ''}
-MODULES: ${modulesSummary(s) || 'none selected'} | ARR ${fmtARR(b.net)} | Implementation ${fmtARR(b.implementation)}
+MODULES: ${modulesSummary(s) || 'none selected'} | ARR ${fmtARR(b.net)} | Onboarding ${fmtARR(b.implementation)} | Territory: ${territoryOf(s) || 'not set'}
 ${stageGateContext(opp())}
 SITUATION BRIEF: ${s.notes || 'none'}
 STAKEHOLDERS: ${(d().stakeholders || []).map(st => `${st.name || 'unnamed'} (${[st.title, st.role, st.sentiment].filter(Boolean).join(', ')})${st.note ? ': ' + st.note : ''}${st.win ? ' | wins: ' + st.win : ''}`).join('; ') || 'none'}
@@ -6264,10 +6362,14 @@ function buildExampleOpp() {
   data.snapshot = {
     firmName: 'Meridian Capital Partners',
     firmType: 'Institutional WM',
-    modules: { property: 'Tier 3', financial: 'Tier 4', family: 'Tier 2' },
+    modules: { property: 'Tier 2', financial: 'Tier 3', family: 'Tier 2' },
     counts: { property: 8, financial: 240, family: 7 },
     term: 2,
     priceList: PRICE_LIST_VERSION,
+    managedServices: true,
+    onboarding: true,
+    state: 'New York',
+    country: '',
     contactCount: '4',
     healthStatus: 'Amber',
     journey: 'Land',
