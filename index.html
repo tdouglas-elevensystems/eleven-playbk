@@ -1402,10 +1402,61 @@ function territoryOf(s) {
 }
 function setOppState(v) { const s = d().snapshot; s.state = v; if (v !== OUTSIDE_US) s.country = ''; renderCurrentSlide(); }
 
+// HubSpot link. Each Playbk deal carries its HubSpot deal ID (snapshot.hubspotId). The weekly
+// Friday sync uses it to copy qualification and ARR into HubSpot, and the Sales Dashboard
+// links back here with #hs=<id>. Deals created before the field existed are prefilled below.
+const HUBSPOT_DEAL_URL = 'https://app.hubspot.com/contacts/242305422/record/0-3/';
+const HUBSPOT_ID_MAP = {
+  '1791205100917_sf5ijlagu2': '381583483609', '1791233411612_r15xfaw8wpo': '381052421838',
+  '1793734726296_2ct57i9pvc5': '381583483608', '1793809071168_139x4fw3v8jr': '381055048416',
+  '1796166105757_xir0s8y1cs': '339876529876', '1796254697844_j372w85n5cg': '381062491869',
+  '1797276364818_g8ooegep2bl': '381051688637', '1797352304380_6ihrcrr5l2j': '381052416754',
+  '1789419609790_2fly4ij7kqd': '381054340840', '1789414358609_ypmys04vjtk': '381116614346'
+};
+// Accepts a bare ID or a pasted HubSpot deal URL; returns the deal ID or ''
+function parseHubspotId(raw) {
+  const s = String(raw || '').trim();
+  const m = s.match(/record\/0-3\/(\d{5,})/) || s.match(/(\d{6,})(?!.*\d{6,})/);
+  return m ? m[1] : '';
+}
+function setHubspotId(raw) {
+  const id = parseHubspotId(raw);
+  const s = d().snapshot;
+  if (String(raw || '').trim() && !id) { showModal({ title: 'Not a HubSpot deal ID', desc: 'Paste the deal ID (the long number) or the HubSpot deal page address.', confirmLabel: 'OK', onConfirm: () => {} }); renderCurrentSlide(); return; }
+  const dup = id && opps.findIndex((o, i) => i !== currentOpp && o.data && o.data.snapshot && o.data.snapshot.hubspotId === id);
+  if (id && dup >= 0) { showModal({ title: 'Already linked', desc: `HubSpot deal ${id} is already linked to ${opps[dup].name}. Each HubSpot deal can link to one Playbk deal.`, confirmLabel: 'OK', onConfirm: () => {} }); renderCurrentSlide(); return; }
+  s.hubspotId = id;
+  renderCurrentSlide();
+}
+// Values the Friday sync copies into HubSpot, carried inside every backup file
+function hubspotSyncRows() {
+  const pac = ms => ms ? new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) : '';
+  return opps.filter(a => a && a.data && a.data.snapshot && a.data.snapshot.hubspotId).map(a => {
+    const sn = a.data.snapshot, ma = (a.data.meddpicc && a.data.meddpicc.meddAnswers) || {};
+    const m = meddYesFor(a.data), b = pricingBreakdown(sn);
+    return {
+      hubspotId: sn.hubspotId, name: a.name, stage: dealOf(a).stage || '', closed: isClosed(a),
+      meddPct: m.total ? Math.round(m.yes / m.total * 100) : 0,
+      ebConfirmed: [0, 1, 2, 3].every(i => ma['economic_buyer_' + i] === 'yes'),
+      lastReviewed: pac(a.updatedAt), segment: sn.firmType || '',
+      priced: b.gross > 0, arr: b.net, onboarding: b.implementation, priceList: sn.priceList || ''
+    };
+  });
+}
+// Open the deal linked to a HubSpot ID when the page is opened with #hs=<id>
+function openFromHash() {
+  const m = (location.hash || '').match(/^#hs=(\d+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const i = opps.findIndex(o => o.data && o.data.snapshot && o.data.snapshot.hubspotId === m[1]);
+  if (i >= 0) { openOpp(i); return; }
+  showModal({ title: 'Not in Playbk yet', desc: `No Playbk deal is linked to HubSpot deal ${m[1]}. Open the deal in Playbk and paste this ID into its HubSpot deal field on the Snapshot.`, confirmLabel: 'OK', onConfirm: () => {} });
+}
+
 function freshData() {
   // updatedAt tracked separately on the opp object, not inside data
   return {
-    snapshot:     { firmName: '', firmType: '', modules: { property: '', financial: '', family: '' }, counts: { property: '', financial: '', family: '' }, term: 1, priceList: PRICE_LIST_VERSION, managedServices: true, onboarding: true, state: '', country: '', contactCount: '', healthStatus: '', journey: '', source: '', referrer: '', discountCredit: '', discountLabel: '', renewalQ: '', notes: '', stakeholderGaps: '' },
+    snapshot:     { firmName: '', firmType: '', modules: { property: '', financial: '', family: '' }, counts: { property: '', financial: '', family: '' }, term: 1, priceList: PRICE_LIST_VERSION, managedServices: true, onboarding: true, state: '', country: '', hubspotId: '', contactCount: '', healthStatus: '', journey: '', source: '', referrer: '', discountCredit: '', discountLabel: '', renewalQ: '', notes: '', stakeholderGaps: '' },
     stakeholders: [],
     edges: [],
     accountpov:   { whyChange: '', whyNow: '', whyUs: '', whatSolution: '', objective1: '', obj1date: '', objective2: '', obj2date: '', objective3: '', obj3date: '' },
@@ -3302,7 +3353,7 @@ function buildPipelinePage() {
     const slips = (dl.slips || []).length;
     const fcTitle = fs.source === 'ae' ? `Your call${dl.fcReason ? ': ' + dl.fcReason : ' (no reason given)'}` : fs.source === 'stage' ? 'Stage default' : 'From MEDDPICC (no stage set)';
     return `<tr onclick="openOpp(${i})">
-  <td><div class="log-name">${esc(a.name)}</div><div class="log-sub">${esc(s.firmType || '—')}${s.journey ? ' · ' + esc(s.journey) : ''}${sourceLabel(s) ? ' · ' + esc(sourceLabel(s)) : ''}${territoryOf(s) ? ' · ' + esc(territoryOf(s)) : ''}</div></td>
+  <td><div class="log-name">${esc(a.name)}</div><div class="log-sub">${esc(s.firmType || '—')}${s.journey ? ' · ' + esc(s.journey) : ''}${sourceLabel(s) ? ' · ' + esc(sourceLabel(s)) : ''}${territoryOf(s) ? ' · ' + esc(territoryOf(s)) : ''}${s.hubspotId ? '' : ' · <span style="color:var(--text-warning)" title="Add the HubSpot deal ID on the Snapshot so this deal syncs">No HubSpot ID</span>'}</div></td>
   <td>${stageSelectHTML(a, i)}${dl.stage && inDays !== null ? `<div class="days-in">${inDays}d in stage</div>` : ''}</td>
   <td><div class="log-arr">${oppARR(a) ? fmtARR(oppARR(a)) : '—'}</div>${pricingBreakdown(s).discount ? `<div class="log-sub" title="${esc(pricingBreakdown(s).discountLabel || 'Subscription discount')}">after ${pricingBreakdown(s).discPct}% off</div>` : ''}</td>
   <td><div class="log-arr">${oppImpl(a) ? fmtARR(oppImpl(a)) : '—'}</div></td>
@@ -3697,6 +3748,14 @@ ${buildStagePanel()}
     <div class="field-label">Territory <span class="fmt-hint">set by state</span></div>
     <div class="field-input" style="background:var(--bg-tertiary);color:var(--text-secondary);cursor:default">${territoryOf(s) || '—'}</div>
   </div>
+</div>
+<div class="field-grid">
+  <div>
+    <div class="field-label">HubSpot deal <span class="fmt-hint">paste the deal ID or its HubSpot address</span></div>
+    <input class="field-input" inputmode="numeric" placeholder="e.g. 381583483609" aria-label="HubSpot deal ID" value="${esc(s.hubspotId || '')}" onchange="setHubspotId(this.value)" onkeydown="if(event.key==='Enter')this.blur()">
+    <div class="mod-note${s.hubspotId ? '' : ' warn'}">${s.hubspotId ? `<a href="${HUBSPOT_DEAL_URL}${esc(s.hubspotId)}" target="_blank" rel="noopener">Open in HubSpot</a> · syncs to HubSpot each Friday` : 'Not linked: this deal will not sync to HubSpot or the Sales Dashboard.'}</div>
+  </div>
+  <div></div>
 </div>
 <div class="field-grid">
   <div>
@@ -5666,6 +5725,7 @@ function migrateOpps() {
     repairStakeholders(a.data);
     const sn = a.data.snapshot || (a.data.snapshot = {});
     if (!(sn.firmName || '').trim() && a.name) sn.firmName = a.name;
+    if (!sn.hubspotId && a.id && HUBSPOT_ID_MAP[a.id]) sn.hubspotId = HUBSPOT_ID_MAP[a.id];
     if (Number(sn.platformDiscount) && !(sn.discountCredit && String(sn.discountCredit).trim())) {
       sn.discountCredit = sn.platformDiscount + '%';
       if (!sn.discountLabel) sn.discountLabel = 'Discount';
@@ -6575,7 +6635,8 @@ function backupToFile() {
       state: JSON.parse(localStorage.getItem(STATE_KEY) || 'null'),
       log:   JSON.parse(localStorage.getItem('eleven_opp_log') || '[]'),
       collapsedBranches: JSON.parse(localStorage.getItem('playbk_collapsed_branches') || '[]'),
-      reviewBaseline: JSON.parse(localStorage.getItem(REVIEW_KEY) || 'null')
+      reviewBaseline: JSON.parse(localStorage.getItem(REVIEW_KEY) || 'null'),
+      hubspot: hubspotSyncRows()
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -6643,6 +6704,8 @@ const _render = render;
 window.render = function() { _render(); saveState(); };
 
 loadState();
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', openFromHash); else openFromHash();
+window.addEventListener('hashchange', openFromHash);
 
 /* ── Deal Conviction ─────────────────────────────── */
 function getConviction() {
