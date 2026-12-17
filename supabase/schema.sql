@@ -1,0 +1,89 @@
+-- Playbk shared database. Paste this whole file into Supabase: SQL Editor -> New query -> Run.
+-- Safe to run more than once.
+
+-- 1. Who may use Playbk. Add or remove people here.
+create table if not exists public.playbk_members (email text primary key);
+alter table public.playbk_members enable row level security;   -- no policies: not readable from the app
+insert into public.playbk_members (email) values
+  ('tdouglas@elevensystems.com'),
+  ('alowery@elevensystems.com'),
+  ('bshady@elevensystems.com'),
+  ('npennington@elevensystems.com')
+on conflict do nothing;
+
+create or replace function public.is_playbk_member() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.playbk_members m
+    where lower(m.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  );
+$$;
+revoke all on function public.is_playbk_member() from public, anon;
+grant execute on function public.is_playbk_member() to authenticated;
+
+-- 2. One row per deal.
+create table if not exists public.opps (
+  id          text primary key,
+  data        jsonb not null,
+  version     integer not null default 1,
+  updated_at  timestamptz not null default now(),
+  updated_by  text
+);
+alter table public.opps enable row level security;
+
+drop policy if exists opps_select on public.opps;
+drop policy if exists opps_insert on public.opps;
+drop policy if exists opps_update on public.opps;
+drop policy if exists opps_delete on public.opps;
+create policy opps_select on public.opps for select to authenticated using ((select public.is_playbk_member()));
+create policy opps_insert on public.opps for insert to authenticated with check ((select public.is_playbk_member()));
+create policy opps_update on public.opps for update to authenticated
+  using ((select public.is_playbk_member())) with check ((select public.is_playbk_member()));
+create policy opps_delete on public.opps for delete to authenticated using ((select public.is_playbk_member()));
+
+revoke all on public.opps from anon, public;
+grant select, insert, update, delete on public.opps to authenticated;
+
+-- The server stamps who changed a deal and when, and bumps the version
+-- (used to stop two people silently overwriting each other).
+create or replace function public.opps_stamp() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.updated_at := now();
+  new.updated_by := coalesce(auth.jwt() ->> 'email', new.updated_by);
+  if tg_op = 'UPDATE' then new.version := old.version + 1; else new.version := 1; end if;
+  return new;
+end $$;
+drop trigger if exists opps_stamp on public.opps;
+create trigger opps_stamp before insert or update on public.opps
+  for each row execute function public.opps_stamp();
+
+-- 3. History: every overwritten or deleted version of a deal is kept here.
+-- Not visible in the app; recover from the Supabase dashboard if needed.
+create table if not exists public.opps_history (
+  history_id  bigint generated always as identity primary key,
+  opp_id      text not null,
+  data        jsonb not null,
+  version     integer,
+  changed_by  text,
+  changed_at  timestamptz not null default now(),
+  op          text not null
+);
+alter table public.opps_history enable row level security;   -- no policies: dashboard only
+revoke all on public.opps_history from anon, authenticated, public;
+
+create or replace function public.opps_keep_history() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  insert into public.opps_history (opp_id, data, version, changed_by, op)
+  values (old.id, old.data, old.version, auth.jwt() ->> 'email', tg_op);
+  return null;
+end $$;
+drop trigger if exists opps_history on public.opps;
+create trigger opps_history after update or delete on public.opps
+  for each row execute function public.opps_keep_history();
+
+-- 4. Check: every table should say rls_on = true.
+select relname as table_name, relrowsecurity as rls_on
+from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'
+order by relname;
