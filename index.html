@@ -7078,6 +7078,27 @@ async function cloudConflict(o) {
   });
 }
 
+// Some edits (e.g. Snapshot counts and tiers) redraw only the current slide and
+// don't call saveState. Catch those within a few seconds, and before the tab closes.
+function cloudDirty() {
+  let n = 0;
+  for (const o of opps) {
+    if (!o.id || o.id === CLOUD_SKIP_ID) continue;
+    n++;
+    const seen = cloudSeen.get(o.id);
+    if (!seen || seen.json !== JSON.stringify(oppForCloud(o))) return true;
+  }
+  return n !== cloudSeen.size;
+}
+setInterval(() => {
+  if (!cloudReady || cloudBusy || cloudTimer || cloudConflictShown) return;
+  try { if (cloudDirty()) saveState(); } catch (e) { /* ignore */ }
+}, 3000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden' || !cloudReady) return;
+  try { if (cloudDirty()) { saveState(); clearTimeout(cloudTimer); cloudTimer = null; cloudSync(); } } catch (e) { /* ignore */ }
+});
+
 async function cloudCheckForUpdates() {
   if (!cloudReady || cloudBusy || cloudTimer || cloudConflictShown) return;
   const { data, error } = await sb.from('opps').select('id,version');
