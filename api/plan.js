@@ -48,7 +48,7 @@ export default async function handler(req, res) {
   let rows;
   try {
     const r = await fetch(`${url}/rest/v1/opps?select=data&data->data->map->>shareToken=eq.${encodeURIComponent(t)}&limit=1`,
-      { headers: { apikey: key, Authorization: 'Bearer ' + key } });
+      { headers: key.startsWith('eyJ') ? { apikey: key, Authorization: 'Bearer ' + key } : { apikey: key } });   // legacy service_role JWT, or a new sb_secret_ key
     if (!r.ok) throw new Error('lookup failed');
     rows = await r.json();
   } catch (e) {
