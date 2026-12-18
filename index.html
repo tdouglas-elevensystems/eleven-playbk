@@ -746,6 +746,10 @@ select.field-input{cursor:pointer}
 .call-form-summary::-webkit-details-marker{display:none}.call-form-wrap[open] .call-form-summary{margin-bottom:8px}
 .comms-kind-row .pdf-attach{display:inline-flex;align-items:center}
 .call-finding-count.has-pending{background:#1175B6;color:#fff;border-color:#1175B6}
+.quote-share{margin-top:10px;display:flex;flex-direction:column;gap:6px}.quote-share>.action-btn{align-self:flex-start}
+.quote-meta{font-size:12.5px;color:var(--text-secondary)}.quote-meta b{color:var(--text-primary)}
+.fm-l{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);margin-bottom:10px}
+.fm-check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-secondary);margin-bottom:10px;cursor:pointer}
 .new-find,.nav-new{display:inline-block;font-size:10.5px;font-weight:600;line-height:1;padding:3px 7px;border-radius:10px;background:var(--bg-info);color:var(--text-info);vertical-align:middle}
 .nav-new{margin-left:6px;background:rgba(133,183,235,0.18);color:#85b7eb}
 .auto-tag{background:var(--bg-info);color:var(--text-info)}.call-toggle.accept-all{color:var(--text-success);font-weight:600}
@@ -4480,6 +4484,7 @@ ${(() => {
     </div>
     ${b.term > 1 ? row(`Total contract value (${b.term} years)`, b.tcv, { bold: true }) : ''}
   </div>
+  ${buildQuoteShare(s, b)}
 </div>`;
 })()}
 <div class="sec-div">Situation brief</div>
@@ -4634,6 +4639,88 @@ function buildCoverageStrip() {
 
 // ── Buyer plan: a private read-only link to this plan for the buyer ──
 function buyerLink(m) { return m && m.shareToken ? location.origin + '/api/plan?t=' + m.shareToken : ''; }
+// ── Quotes: a frozen copy of the pricing, shared on an Eleven-branded page with a PDF download ──
+function quoteLink(q) { return q && q.token ? location.origin + '/api/quote?t=' + encodeURIComponent(q.token) : ''; }
+function buildQuoteShare(s, b) {
+  const q = d().quote, off = !sb || !cloudUser;
+  if (!q || !q.token) return `<div class="quote-share"><button class="action-btn primary" onclick="openQuoteForm()"${off ? ' disabled title="Sign in to Playbk to share quotes"' : ''}${!b.gross ? ' disabled title="Price the modules first"' : ''}>Generate quote</button>
+    <span class="fmt-hint">Creates an Eleven-branded quote page the buyer can open and download as a PDF.</span></div>`;
+  const expired = q.validUntil && new Date(q.validUntil + 'T23:59:59').getTime() < Date.now();
+  const changed = Math.round(q.year1) !== Math.round(b.total) || Number(q.term) !== Number(b.term);
+  return `<div class="quote-share">
+  <div class="quote-meta"><b>Quote ${esc(q.no)}</b> · ${fmtARR(q.year1)} year one · issued ${esc(q.issuedLabel || '')} · ${expired ? '<span style="color:var(--text-danger)">expired</span>' : 'valid until ' + esc(q.validLabel || q.validUntil)}</div>
+  ${changed ? '<div class="mod-note warn" style="margin:6px 0">Pricing has changed since this quote. Generate a new quote to update it; the old link will stop working.</div>' : ''}
+  <div class="buyer-link-row"><input class="field-input" id="quoteLinkInput" readonly value="${esc(quoteLink(q))}" onclick="this.select()" aria-label="Quote link">
+    <button class="action-btn" onclick="copyQuoteLink()">Copy link</button>
+    <button class="action-btn" onclick="window.open(quoteLink(d().quote),'_blank','noopener')">Open</button>
+    <button class="action-btn" onclick="openQuoteForm()">New quote</button>
+    <button class="action-btn" onclick="withdrawQuote()">Withdraw</button></div>
+</div>`;
+}
+function openQuoteForm() {
+  if (!sb || !cloudUser) return;
+  const s = d().snapshot || {}, b = pricingBreakdown(s);
+  if (!b.gross) { showModal({ title: 'Price the modules first', desc: 'Enter counts or pick tiers above, then generate the quote.', confirmLabel: 'OK', onConfirm: () => {} }); return; }
+  const eb = (d().stakeholders || []).find(st => /economic/i.test(st.role || '') && (st.name || '').trim());
+  const plus = days => { const x = new Date(); x.setDate(x.getDate() + days); return isoDate(x.getTime()); };
+  const me = /^tdouglas@/i.test(cloudUser || '') ? 'Tim Douglas' : (cloudUser || '').split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  const prev = d().quote;
+  showFormModal({
+    title: prev ? 'New quote' : 'Generate quote',
+    desc: `${fmtARR(b.total)} year one${b.term > 1 ? `, ${b.term}-year term (${fmtARR(b.tcv)} total)` : ''}. The quote is a frozen copy of today's pricing.${prev ? ' The current quote link will stop working.' : ''}`,
+    body: `<label class="fm-l">Prepared for<input class="field-input" id="qBuyer" value="${esc(s.firmName || opp().name || '')}"></label>
+      <label class="fm-l">Attention<input class="field-input" id="qAttn" value="${esc(eb ? eb.name : '')}" placeholder="Name and title"></label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <label class="fm-l">Valid until<input class="field-input" type="date" id="qValid" value="${plus(30)}"></label>
+        <label class="fm-l">Service start <span class="fmt-hint">optional</span><input class="field-input" type="date" id="qStart"></label></div>
+      ${b.implementation ? `<label class="fm-l">Implementation fee billing<select class="field-input" id="qImpl"><option value="split">50% at signing, 50% at go-live</option><option value="full">100% at signing</option></select></label>` : ''}
+      ${b.discount ? `<label class="fm-check"><input type="checkbox" id="qShowDisc"> Show the discount as its own line <span class="fmt-hint">(off: the quote shows net prices only)</span></label>` : ''}
+      <label class="fm-l">Prepared by<input class="field-input" id="qBy" value="${esc(me)}"></label>`,
+    confirmLabel: 'Generate quote',
+    onConfirm: () => {
+      const v = id => ((document.getElementById(id) || {}).value || '').trim();
+      if (!v('qBuyer')) { document.getElementById('qBuyer').focus(); return false; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v('qValid'))) { document.getElementById('qValid').focus(); return false; }
+      const showDisc = !!(document.getElementById('qShowDisc') || {}).checked;
+      const mods = Object.keys(MODULE_TIERS).filter(k => tierDef(k, (s.modules || {})[k])).map(k => {
+        const M = MODULE_TIERS[k], t = s.modules[k], c = moduleCount(s, k);
+        return { name: `Eleven ${M.label} · ${t}`, sub: c ? `${c} ${c === 1 ? M.unitOne : M.unit}` : '', amount: modulePrice(k, t, c) };
+      });
+      const lines = [];
+      if (showDisc || !b.discount) {
+        mods.forEach(m => lines.push({ name: m.name + ' (annual subscription)', sub: m.sub, amount: m.amount }));
+        if (b.discount) lines.push({ name: b.discountLabel || 'Subscription discount', sub: `${b.discPct}% of subscription`, amount: b.discount, neg: true });
+      } else {
+        lines.push({ name: 'Platform annual subscription', sub: mods.map(m => m.name.replace('Eleven ', '') + (m.sub ? ` (${m.sub})` : '')).join(', '), amount: b.netSub });
+      }
+      if (b.managed) lines.push({ name: 'Managed services (annual)', sub: 'Ongoing Customer Success support', amount: b.managed });
+      const r = new Uint8Array(24); crypto.getRandomValues(r);
+      const tok = btoa(String.fromCharCode(...r)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      const now = new Date(), A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const no = `Q-${String(now.getFullYear()).slice(2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${Array.from({ length: 4 }, () => A[Math.floor(Math.random() * A.length)]).join('')}`;
+      const lbl = iso => { const [y, m, dd] = iso.split('-').map(Number); return new Date(y, m - 1, dd).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); };
+      const q = { token: tok, no, issued: isoDate(now.getTime()), issuedLabel: lbl(isoDate(now.getTime())), validUntil: v('qValid'), validLabel: lbl(v('qValid')),
+        start: v('qStart'), buyer: v('qBuyer'), attn: v('qAttn'), preparedBy: v('qBy'), lines, arr: b.net, implementation: b.implementation,
+        implBilling: v('qImpl') || 'split', year1: b.total, term: b.term, tcv: b.tcv, showDiscount: showDisc, by: cloudUser, at: Date.now() };
+      const hist = d().quoteHistory || (d().quoteHistory = []);
+      if (prev && prev.no) hist.unshift({ no: prev.no, issued: prev.issued, year1: prev.year1, replacedAt: Date.now() });
+      d().quote = q;
+      opp().updatedAt = Date.now();
+      saveState();
+      renderCurrentSlide();
+      setTimeout(() => showModal({ title: 'Quote ready', desc: `Quote ${no} is live. Copy the link into your email; the buyer can download it as a PDF from the page.`, confirmLabel: 'Copy link', onConfirm: () => copyQuoteLink(true) }), 50);
+    }
+  });
+}
+async function copyQuoteLink(quiet) {
+  const v = quoteLink(d().quote);
+  try { await navigator.clipboard.writeText(v); if (!quiet) showModal({ title: 'Link copied', desc: 'Paste it into your email to the buyer.', confirmLabel: 'OK', onConfirm: () => {} }); }
+  catch (e) { const el = document.getElementById('quoteLinkInput'); if (el) { el.focus(); el.select(); } }
+}
+function withdrawQuote() {
+  showModal({ title: 'Withdraw this quote?', desc: 'The quote link stops working right away. You can generate a new quote later.', confirmLabel: 'Withdraw', danger: true,
+    onConfirm: () => { const q = d().quote; const hist = d().quoteHistory || (d().quoteHistory = []); if (q && q.no) hist.unshift({ no: q.no, issued: q.issued, year1: q.year1, withdrawnAt: Date.now() }); delete d().quote; opp().updatedAt = Date.now(); saveState(); renderCurrentSlide(); } });
+}
 function buildBuyerShare(m) {
   const link = buyerLink(m);
   const off = !sb || !cloudUser;
