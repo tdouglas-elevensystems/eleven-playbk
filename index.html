@@ -47,7 +47,9 @@ body{font-family:var(--font);background:var(--bg-secondary);color:var(--text-pri
   display:flex;flex-direction:column;
   position:sticky;top:0;height:100vh;overflow-x:hidden;overflow-y:auto;
 }
-#cloudChip{left:222px}   /* clear of the sidebar so it never covers the menu */
+#cloudChip{left:222px}
+.acct-foot{margin-top:auto;padding:12px 18px 14px;border-top:0.5px solid rgba(255,255,255,0.08);font-size:11px;line-height:1.5;color:rgba(255,255,255,0.45)}
+.acct-foot a{color:rgba(255,255,255,0.7)}.acct-foot .acct-email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:rgba(255,255,255,0.6)}   /* clear of the sidebar so it never covers the menu */
 @media(max-width:700px){#cloudChip{left:12px}}
 .sidebar-brand{padding:20px 18px 14px;border-bottom:0.5px solid rgba(255,255,255,0.08);overflow:visible}
 .sidebar-brand p{font-size:11px;color:rgba(255,255,255,0.4);margin-top:3px}
@@ -3194,7 +3196,7 @@ function closeFormModal() {
   document.removeEventListener('keydown', _fmKey);
   _fmCancel = null;
 }
-function showFormModal({ title, desc = '', body = '', confirmLabel = 'Save', onConfirm, onCancel }) {
+function showFormModal({ title, desc = '', body = '', confirmLabel = 'Save', onConfirm, onCancel, noCancel = false }) {
   closeFormModal();
   const ov = document.createElement('div');
   ov.id = 'formModal';
@@ -3204,14 +3206,14 @@ function showFormModal({ title, desc = '', body = '', confirmLabel = 'Save', onC
   ${desc ? `<div class="form-modal-desc">${esc(desc)}</div>` : ''}
   <div class="form-modal-body">${body}</div>
   <div class="form-modal-actions">
-    <button class="action-btn" id="fmCancel" style="font-size:13px">Cancel</button>
+    ${noCancel ? '' : '<button class="action-btn" id="fmCancel" style="font-size:13px">Cancel</button>'}
     <button class="action-btn primary" id="fmConfirm" style="font-size:13px">${esc(confirmLabel)}</button>
   </div>
 </div>`;
   document.body.appendChild(ov);
   _fmCancel = () => { closeFormModal(); if (onCancel) onCancel(); };
   ov.addEventListener('click', e => { if (e.target === ov) _fmCancel(); });
-  ov.querySelector('#fmCancel').onclick = () => _fmCancel();
+  if (ov.querySelector('#fmCancel')) ov.querySelector('#fmCancel').onclick = () => _fmCancel();
   ov.querySelector('#fmConfirm').onclick = () => {
     if (onConfirm && onConfirm() === false) return;
     closeFormModal();
@@ -5964,7 +5966,7 @@ let _hsAct = [];
 async function openHubspotActivity() {
   const id = d().snapshot && d().snapshot.hubspotId;
   if (!id) return;
-  showFormModal({ title: 'From HubSpot', desc: 'Loading meetings, calls and notes logged on this deal…', body: '', confirmLabel: 'Close', onConfirm: () => {} });
+  showFormModal({ title: 'From HubSpot', desc: 'Loading meetings, calls and notes logged on this deal…', body: '', confirmLabel: 'Close', noCancel: true, onConfirm: () => {} });
   let r;
   try { r = await hsCall({ action: 'activity', id }); }
   catch (e) { closeFormModal(); showModal({ title: 'HubSpot did not answer', desc: e.message, confirmLabel: 'OK', onConfirm: () => {} }); return; }
@@ -5977,7 +5979,7 @@ async function openHubspotActivity() {
     <span class="hs-act-text">${esc(x.text.slice(0, 180))}${x.text.length > 180 ? '…' : ''}</span></button>`).join('')}</div>`
     : '<p style="font-size:13px;color:var(--text-tertiary)">Nothing with text is logged on this deal in HubSpot yet.</p>';
   closeFormModal();
-  showFormModal({ title: 'From HubSpot', desc: 'Pick one to put in the Comms box, then run the analysis. Nothing changes until you accept the findings.', body: denied + list, confirmLabel: 'Close', onConfirm: () => {} });
+  showFormModal({ title: 'From HubSpot', desc: 'Pick one to put in the Comms box, then run the analysis. Nothing changes until you accept the findings.', body: denied + list, confirmLabel: 'Close', noCancel: true, onConfirm: () => {} });
 }
 function pickHubspotActivity(i) {
   const x = _hsAct[i];
@@ -7387,8 +7389,21 @@ function oppForCloud(o) {
   return clean;
 }
 
+// Signed-in account and save status sit quietly at the foot of the sidebar.
+// The floating notice appears only when something needs attention.
+function renderAccountFoot(text) {
+  document.querySelectorAll('nav.sidebar, #drawerPanel').forEach(host => {
+    let f = host.querySelector(':scope > .acct-foot');
+    if (!f) { f = document.createElement('div'); f.className = 'acct-foot'; host.appendChild(f); }
+    f.innerHTML = cloudUser
+      ? `<div class="acct-email" title="${esc(cloudUser)}">${esc(cloudUser)}</div><div>${esc(text || '')}${text ? ' · ' : ''}<a href="#" onclick="cloudSignOut();return false">Sign out</a></div>`
+      : `<div>${esc(text || '')}</div>`;
+  });
+}
 function cloudChip(text, isError) {
+  renderAccountFoot(isError ? 'Not saved' : text);
   let el = document.getElementById('cloudChip');
+  if (!isError) { if (el) el.remove(); return; }
   if (!el) {
     el = document.createElement('div');
     el.id = 'cloudChip';
