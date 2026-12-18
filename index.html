@@ -725,6 +725,11 @@ select.field-input{cursor:pointer}
 .db-call{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;align-items:end;margin-bottom:10px}
 .db-call label{font-size:11.5px;color:var(--text-secondary);display:flex;flex-direction:column;gap:4px}
 .db-call input{font:inherit;font-size:14px;min-height:38px;padding:0 10px;border:0.5px solid var(--border-mid);border-radius:var(--radius-md);background:var(--bg-primary);color:var(--text-primary)}
+.hs-act-list{display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow:auto}
+.hs-act{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:0.5px solid var(--border-mid);border-radius:var(--radius-md);cursor:pointer;font-size:13px}
+.hs-act:hover,.hs-act:focus-visible{border-color:var(--text-info);background:var(--bg-info)}
+.hs-act-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.hs-act-text{color:var(--text-secondary);font-size:12px;line-height:1.45}
+.buyer-share{margin-bottom:6px}.buyer-link-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.buyer-link-row .field-input{flex:1 1 320px;min-width:0;font-size:12.5px}
 .db-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:0.5px solid var(--border-mid);margin:4px 0 16px}
 .db-tab{font:inherit;font-size:13px;min-height:40px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);cursor:pointer}
 .db-tab.on{color:var(--text-info);border-bottom-color:var(--text-info);font-weight:600}
@@ -1759,7 +1764,7 @@ function renderMobile() {
       divLabel.style.cssText = 'font-size:10px;letter-spacing:0.07em;text-transform:uppercase;color:rgba(255,255,255,0.25);padding:10px 10px 4px;font-weight:500';
       divLabel.textContent = opp().name.length > 22 ? opp().name.slice(0, 20) + '…' : opp().name;
       drawerNav.appendChild(divLabel);
-      SLIDES.filter(s => s.id !== 'dashboard' && s.id !== 'pipeline').forEach((s, i) => {
+      SLIDES.filter(s => s.id !== 'dashboard' && s.id !== 'pipeline' && s.id !== 'coaching').forEach((s, i) => {
         const actualIdx = i + 1;
         const btn = document.createElement('button');
         const filled = isSlideFilled(s.id);
@@ -1814,11 +1819,10 @@ function renderBottomBar() {
       <input type="file" id="restoreFileInput" accept=".json,application/json" style="display:none" onchange="restoreFromFile(event)">
     </span>`;
   if (showDashboard || showPipeline || showThemes) {
-    bar.innerHTML = `<button class="action-btn primary" onclick="exportPlan()">Export Summary</button>${backupGroup}`;
+    bar.innerHTML = backupGroup;
   } else {
     bar.innerHTML = `
-      <button class="action-btn primary" onclick="exportPlan()">Export Summary</button>
-      <button class="action-btn" onclick="publishDeck()" style="background:var(--bg-info);color:var(--text-info);border-color:var(--border-info)">▶ Publish Deal Review</button>
+      <button class="action-btn primary" onclick="publishDeck()">▶ Publish Deal Review</button>
       ${backupGroup}
       <button class="delete-opp-btn" onclick="deleteOpp()">Delete Opportunity</button>`;
   }
@@ -1862,7 +1866,7 @@ async function publishDeck() {
     const mapRows = (data.map && data.map.rows) || [];
     const conviction = data.conviction || {};
     const coaching = (o.coaching && o.coaching !== 'loading') ? o.coaching : null;
-    const hs = calcHealthScore();
+    const _mq = meddYesFor(data), hs = _mq.total ? Math.round(_mq.yes / _mq.total * 100) : 0;   // MEDDPICC %
     const fc = oppForecast(o);
 
     // ── App palette (light, editorial) ──
@@ -1918,7 +1922,7 @@ async function publishDeck() {
     // health + forecast pills
     const t1 = healthTint(hs), t2 = fcTint;
     sl.addText('HEALTH', { x: 0.7, y: 5.7, w: 2, h: 0.25, fontFace: FONT, fontSize: 9, color: '8B8A82', bold: true, charSpacing: 1.5 });
-    sl.addText(hs + '/100', { x: 0.7, y: 5.95, w: 2, h: 0.45, fontFace: FONT, fontSize: 22, color: GREEN, bold: true });
+    sl.addText(hs + '%', { x: 0.7, y: 5.95, w: 2, h: 0.45, fontFace: FONT, fontSize: 22, color: GREEN, bold: true });
     sl.addText('FORECAST', { x: 3.15, y: 5.7, w: 3, h: 0.25, fontFace: FONT, fontSize: 9, color: '8B8A82', bold: true, charSpacing: 1.5 });
     sl.addText(fc, { x: 3.15, y: 5.95, w: 3, h: 0.45, fontFace: FONT, fontSize: 22, color: 'FFFFFF', bold: true });
     sl.addText('Confidential · Prepared with Playbk Labs · ' + new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }), { x: 0.7, y: 6.95, w: 12, h: 0.35, fontFace: FONT, fontSize: 10.5, color: '7A786F' });
@@ -1930,7 +1934,7 @@ async function publishDeck() {
     const champ = stakeholders.find(p => p.role === 'Champion');
     const eb = stakeholders.find(p => p.role === 'Economic buyer');
     const summCards = [
-      ['DEAL HEALTH', hs + '/100', healthTint(hs)],
+      ['QUALIFIED', hs + '%', healthTint(hs)],
       ['FORECAST', fc, fcTint],
       ['CONVICTION', conviction.deal === 'yes' && conviction.win === 'yes' ? 'Strong' : conviction.deal === 'no' || conviction.win === 'no' ? 'At risk' : 'Building', conviction.deal === 'yes' && conviction.win === 'yes' ? [GREEN_BG, GREEN_TX] : [AMBER_BG, AMBER_TX]]
     ];
@@ -2020,7 +2024,7 @@ async function publishDeck() {
     // health chip top-right
     const ht = healthTint(hs);
     sl.addShape(pptx.ShapeType.roundRect, { x: 10.9, y: 0.72, w: 1.8, h: 0.62, fill: { color: ht[0] }, rectRadius: 0.05 });
-    sl.addText([{ text: hs + '  ', options: { fontSize: 18, bold: true, color: ht[1] } }, { text: 'HEALTH', options: { fontSize: 9, bold: true, color: ht[1], charSpacing: 1 } }], { x: 10.9, y: 0.72, w: 1.8, h: 0.62, fontFace: FONT, align: 'center', valign: 'middle' });
+    sl.addText([{ text: hs + '  ', options: { fontSize: 18, bold: true, color: ht[1] } }, { text: 'QUALIFIED', options: { fontSize: 9, bold: true, color: ht[1], charSpacing: 1 } }], { x: 10.9, y: 0.72, w: 1.8, h: 0.62, fontFace: FONT, align: 'center', valign: 'middle' });
     // MEDD grid 2 cols
     MEDD.forEach((m, i) => {
       const col = i % 2, row = Math.floor(i / 2);
@@ -2213,6 +2217,7 @@ function renderTopNav(el, beforeNav) {
   themesBtn.className = 'nav-pill' + (showThemes ? ' active' : '');
   themesBtn.style.cssText = topPillStyle;
   themesBtn.textContent = 'THEMES';
+  themesBtn.style.display = 'none';   // Themes moved into the Dashboard as a tab
   themesBtn.onclick = () => { showThemes = true; showPipeline = false; showDashboard = false; if (beforeNav) beforeNav(); render(); };
   el.appendChild(themesBtn);
   const askBtn = document.createElement('button');
@@ -2238,7 +2243,7 @@ function renderSidebar() {
   divLabel.textContent = opp().name.length > 18 ? opp().name.slice(0, 16) + '…' : opp().name;
   nav.appendChild(divLabel);
 
-  SLIDES.filter(s => s.id !== 'dashboard' && s.id !== 'pipeline').forEach((s, i) => {
+  SLIDES.filter(s => s.id !== 'dashboard' && s.id !== 'pipeline' && s.id !== 'coaching').forEach((s, i) => {
     const actualIdx = i + 1;
     const btn = document.createElement('button');
     const filled = isSlideFilled(s.id);
@@ -2248,7 +2253,7 @@ function renderSidebar() {
     nav.appendChild(btn);
   });
 
-  const hs = calcHealthScore();
+  const hs = 0;   // Health score retired: MEDDPICC % is the one deal score
   if (hs > 0) {
     const healthDiv = document.createElement('div');
     healthDiv.id = 'sidebarHealthInline';
@@ -2354,8 +2359,7 @@ function _renderSlideBody(c) {
   // lighter scoped cue showing only their relevant action(s)/gap(s), if any.
   // The dedicated Coaching slide renders its own.
   let topCue = '';
-  if (sid === 'snapshot') topCue = buildCoachingBanner();
-  else if (sid !== 'coaching') topCue = buildScopedCue(sid);
+  // Coaching now lives with each call in Comms Analysis; no banners on other pages.
   slide.innerHTML = topCue + buildSlide(sid);
   c.appendChild(slide);
   attachListeners();
@@ -2661,7 +2665,7 @@ async function generateCoaching() {
 
 OPPORTUNITY: ${opp().name}
 Firm: ${data.snapshot.firmName || 'unknown'} | Type: ${data.snapshot.firmType || 'unknown'} | Source: ${data.snapshot.source ? data.snapshot.source + (data.snapshot.referrer ? ' (referred by ' + data.snapshot.referrer + ')' : '') : 'not set'} | ARR (net platform fees): ${fmtARR(pricingBreakdown(data.snapshot).net)} | Implementation: ${fmtARR(pricingBreakdown(data.snapshot).implementation)}
-Deal type: ${data.snapshot.journey || 'not set'} | Health score: ${hs}/100
+Deal type: ${data.snapshot.journey || 'not set'}
 
 STAGE GATE:
 ${stageGateContext(_target)}
@@ -3537,7 +3541,7 @@ function buildPipelinePage() {
     <button class="dash-sort-pill${pipeView === 'table' ? ' active' : ''}" onclick="setPipeView('table')">Table</button>
     <button class="dash-sort-pill${pipeView === 'cards' ? ' active' : ''}" onclick="setPipeView('cards')">Cards</button>
   </span>
-  <span style="margin-left:auto;display:flex;align-items:center;gap:8px">${reviewLine}</span>
+
 </div>`;
 
   // Sorting
@@ -3576,8 +3580,6 @@ function buildPipelinePage() {
     const fs = forecastStatus(a);
     const m = meddYesFor(a.data);
     const pct = m.total ? Math.round(m.yes / m.total * 100) : 0;
-    const hs = calcHealthScore(a.data);
-    const hsCol = hs >= 70 ? 'var(--text-success)' : hs >= 40 ? 'var(--text-warning)' : 'var(--text-danger)';
     const s = a.data.snapshot || {};
     const ahead = forecastAhead(a);
     const inDays = daysSince(dl.stageAt);
@@ -3590,10 +3592,8 @@ function buildPipelinePage() {
   <td><div class="log-arr">${oppImpl(a) ? fmtARR(oppImpl(a)) : '—'}</div></td>
   <td><span class="log-next">${esc(s.renewalQ || '—')}</span>${slips ? `<span class="slip-tag" title="Close date pushed ${slips} time${slips > 1 ? 's' : ''}">↻${slips}</span>` : ''}</td>
   <td><div class="log-medd">${m.yes}/${m.total}</div><div class="log-medd-bar"><div class="log-medd-fill" style="width:${pct}%"></div></div></td>
-  <td style="text-align:center"><span class="hs-dot" style="background:${hsCol}">${hs}</span></td>
   <td><span class="forecast-badge ${forecastBadgeClass(fs.cat)}" style="font-size:11px;padding:2px 9px" title="${esc(fcTitle)}">${esc(fs.cat)}${fs.source === 'ae' ? ' •' : ''}</span>${showAhead(a) ? `<div class="ahead-note" title="MEDDPICC evidence supports ${esc(evidenceForecast(a))}">ahead of evidence</div>` : ''}</td>
   <td><span class="log-next pipe-next" title="${esc((a.data.map && a.data.map.nextTouch) || '')}">${esc((a.data.map && a.data.map.nextTouch) || '—')}</span></td>
-  <td>${chgHTML(dealChanges(a, review))}</td>
   <td><button class="row-action" onclick="event.stopPropagation();archiveOppIdx(${i})" title="Hide from pipeline without closing">Archive</button></td>
 </tr>`;
   };
@@ -3601,8 +3601,8 @@ function buildPipelinePage() {
   const table = `<div class="table-scroll"><table class="log-table">
 <thead><tr>
   ${th('opportunity', 'Opportunity', 170)}${th('stage', 'Stage', 128)}${th('arr', 'ARR', 80)}${th('impl', 'Impl.', 72)}${th('close', 'Close', 88)}
-  ${th('qualify', 'Qualify', 80)}${th('health', 'Health', 60)}${th('forecast', 'Forecast', 110)}${th('nexttouch', 'Next touch', 130)}
-  ${th('changes', 'Changes', 120)}<th style="width:64px"></th>
+  ${th('qualify', 'Qualify', 80)}${th('forecast', 'Forecast', 110)}${th('nexttouch', 'Next touch', 130)}
+  <th style="width:64px"></th>
 </tr></thead>
 <tbody>${sorted.map(row).join('')}</tbody></table></div>
 ${open.length === 0 ? '<div class="log-empty">No open deals in this segment.</div>' : ''}`;
@@ -3678,9 +3678,9 @@ ${closedSection}`;
 }
 
 function oppCardHTML(a, idx, review) {
-  const hs = calcHealthScore(a.data);
-  const hsColor   = hs >= 70 ? '#1D9E75' : hs >= 40 ? '#EF9F27' : '#a32d2d';
-  const hsTextCol = hs >= 70 ? 'var(--text-success)' : hs >= 40 ? 'var(--text-warning)' : 'var(--text-danger)';
+  const _mq = meddYesFor(a.data), hs = _mq.total ? Math.round(_mq.yes / _mq.total * 100) : 0;   // ring shows MEDDPICC %
+  const hsColor   = hs >= 60 ? '#1D9E75' : hs >= 30 ? '#EF9F27' : '#a32d2d';
+  const hsTextCol = hs >= 60 ? 'var(--text-success)' : hs >= 30 ? 'var(--text-warning)' : 'var(--text-danger)';
   const fs = forecastStatus(a);
   const m = meddYesFor(a.data);
   const meddPct = m.total ? Math.round((m.yes / m.total) * 100) : 0;
@@ -3697,7 +3697,7 @@ function oppCardHTML(a, idx, review) {
   </svg>
   <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:${hsTextCol};letter-spacing:-0.02em">${hs}</div>
 </div>`;
-  const changes = chgHTML(dealChanges(a, review));
+  const changes = '';
   return `<div class="opp-card" onclick="openOpp(${idx})">
   <div class="opp-card-top">
     <div style="flex:1;min-width:0">
@@ -3754,7 +3754,7 @@ const DASH_PLAN = { label: '2027 plan', newArr: 1265000, coverage: 3 };
 // HubSpot stage probabilities, used for the weighted forecast
 const DASH_PROB = { discovery: 0.10, qualification: 0.25, alignment: 0.50, scope: 0.65, commitment: 0.90 };
 const DASH_STAGES = ['discovery', 'qualification', 'alignment', 'scope', 'commitment'];
-const DASH_TABS = [['overview', 'Overview'], ['week', 'This week'], ['risk', 'Risk and hygiene'], ['closed', 'Closed']];
+const DASH_TABS = [['overview', 'Overview'], ['week', 'This week'], ['risk', 'Risk and hygiene'], ['closed', 'Closed'], ['themes', 'Themes']];
 let dashSnaps = null, dashSnapNote = '', dashSnapBusy = false, dashSnapSavedFor = '';
 
 function showDashboardView() { showPipeline = true; showThemes = false; showDashboard = false; pipeMode = 'dashboard'; render(); }
@@ -3926,7 +3926,8 @@ function buildDashboardPage() {
 </div>`;
   const note = dashSnapNote ? `<div class="db-note">${esc(dashSnapNote)}</div>` : '';
   let body = '';
-  if (dashTab === 'week') body = dashWeekTab(pipe, all, base, baseRows, T, B, baseLabel);
+  if (dashTab === 'themes') body = buildThemesPage().replace(/^\s*<div class="slide-title">[\s\S]*?<\/div>/, '');
+  else if (dashTab === 'week') body = dashWeekTab(pipe, all, base, baseRows, T, B, baseLabel);
   else if (dashTab === 'risk') body = dashRiskTab(pipe);
   else if (dashTab === 'closed') body = dashClosedTab(closed);
   else body = dashOverviewTab(pipe, tof, T, B, baseLabel);
@@ -4446,8 +4447,6 @@ ${(() => {
     </div>
   </div>
 </div>
-<div class="sec-div">Deal Conviction</div>
-${buildConvictionCard()}
 <div class="sec-div">Situation brief</div>
 <div class="field-full">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
@@ -4598,6 +4597,37 @@ function buildCoverageStrip() {
   return `<div class="cov-strip">${cards}</div>`;
 }
 
+// ── Buyer plan: a private read-only link to this plan for the buyer ──
+function buyerLink(m) { return m && m.shareToken ? location.origin + '/api/plan?t=' + m.shareToken : ''; }
+function buildBuyerShare(m) {
+  const link = buyerLink(m);
+  const off = !sb || !cloudUser;
+  return `<div class="sec-div">Share with the buyer</div>
+<div class="buyer-share">
+  <p class="fmt-hint" style="margin:0 0 8px;font-size:12px">The buyer sees the dates, owners, actions and status above, on an Eleven-branded page. Nothing else on this deal is shared. Stop sharing at any time and the link stops working.</p>
+  ${link ? `<div class="buyer-link-row"><input class="field-input" id="buyerLinkInput" readonly value="${esc(link)}" onclick="this.select()" aria-label="Buyer link">
+    <button class="action-btn" onclick="copyBuyerLink()">Copy link</button><button class="action-btn" onclick="stopBuyerLink()">Stop sharing</button></div>
+    <p class="fmt-hint" style="margin:6px 0 0;font-size:11.5px">Shared ${m.shareAt ? new Date(m.shareAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}. Edits here show on the buyer's page as soon as they save.</p>`
+  : `<button class="action-btn" onclick="createBuyerLink()"${off ? ' disabled title="Sign in to Playbk to share"' : ''}>Create buyer link</button>${off ? '<span class="fmt-hint" style="margin-left:8px">Sign in to Playbk to share plans.</span>' : ''}`}
+</div>`;
+}
+function createBuyerLink() {
+  if (!sb || !cloudUser) return;
+  const b = new Uint8Array(24); crypto.getRandomValues(b);
+  const tok = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const m = d().map; m.shareToken = tok; m.shareAt = Date.now();
+  opp().updatedAt = Date.now();
+  renderCurrentSlide();
+}
+function stopBuyerLink() {
+  showModal({ title: 'Stop sharing this plan?', desc: 'The buyer link stops working right away. You can create a new link later; the old one will not come back.', confirmLabel: 'Stop sharing', danger: true,
+    onConfirm: () => { const m = d().map; delete m.shareToken; delete m.shareAt; opp().updatedAt = Date.now(); renderCurrentSlide(); } });
+}
+async function copyBuyerLink() {
+  const v = buyerLink(d().map);
+  try { await navigator.clipboard.writeText(v); showModal({ title: 'Link copied', desc: 'Paste it into your email to the buyer.', confirmLabel: 'OK', onConfirm: () => {} }); }
+  catch (e) { const el = document.getElementById('buyerLinkInput'); if (el) { el.focus(); el.select(); } }
+}
 function buildMap() {
   const m = d().map;
   const rows = (m.rows || []).map((r, i) => `<tr>
@@ -4628,6 +4658,7 @@ function buildMap() {
 <button class="add-row-btn" onclick="addMapRow()">+ Add action</button>
 ${(m.rows && m.rows.length) ? `<button class="add-row-btn map-clear-all" onclick="clearMapRows()">Clear all</button>` : ''}
 <button class="ai-draft-btn" style="margin-top:6px" onclick="suggestMapActions()" title="Draft starter rows from MEDDPICC gaps">✦ Suggest from gaps</button>
+${buildBuyerShare(m)}
 <div class="sec-div">Engagement cadence</div>
 <div class="field-grid">
   <div>
@@ -5747,6 +5778,7 @@ ${callsHTML}
     <span class="chip-group" id="commsKind" role="group" aria-label="Comms type">
       ${['Call', 'Email', 'Proposal'].map(k => `<button class="chip${commsKind === k ? ' sel-blue' : ''}" data-kind="${k}" onclick="setCommsKind('${k}')">${k}</button>`).join('')}
     </span>
+    ${d().snapshot && d().snapshot.hubspotId ? `<button class="action-btn" onclick="openHubspotActivity()" title="Pick a meeting, call or note logged in HubSpot (for example a Sybill summary)">From HubSpot</button>` : ''}
     <label class="action-btn pdf-attach" title="Read a PDF (e.g. a proposal deck) into the box below">Attach PDF<input type="file" accept="application/pdf,.pdf" onchange="attachCommsPdf(this)" hidden></label>
     <span id="pdfStatus" class="pdf-status">${_commsPdfName ? esc(_commsPdfName) + ' attached' : ''}</span>
   </div>
@@ -5923,6 +5955,40 @@ Return ONLY valid JSON, no markdown:
     { "priority": "high" | "medium", "action": "specific fix before sending or finalizing (max 15 words)", "rationale": "max 20 words", "section": "snapshot | meddpicc | stakeholder | map" }
   ]
 }`;
+}
+
+// ── Call to Plan: pull a HubSpot meeting, call or note into Comms Analysis ──
+let _hsAct = [];
+async function openHubspotActivity() {
+  const id = d().snapshot && d().snapshot.hubspotId;
+  if (!id) return;
+  showFormModal({ title: 'From HubSpot', desc: 'Loading meetings, calls and notes logged on this deal…', body: '', confirmLabel: 'Close', onConfirm: () => {} });
+  let r;
+  try { r = await hsCall({ action: 'activity', id }); }
+  catch (e) { closeFormModal(); showModal({ title: 'HubSpot did not answer', desc: e.message, confirmLabel: 'OK', onConfirm: () => {} }); return; }
+  _hsAct = r.items || [];
+  const done = new Set(d().hubspotImported || []);
+  const when = at => at ? new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Undated';
+  const denied = (r.denied || []).length ? `<div class="db-note" style="margin:0 0 10px">HubSpot's key can't read ${r.denied.join(', ')} yet. Add the read scope for ${r.denied.length === 1 ? 'it' : 'them'} to the Playbk private app in HubSpot.</div>` : '';
+  const list = _hsAct.length ? `<div class="hs-act-list">${_hsAct.map((x, i) => `<button class="hs-act" onclick="pickHubspotActivity(${i})">
+    <span class="hs-act-top"><b>${esc(x.title)}</b><span class="fmt-hint">${esc(x.kind)} · ${when(x.at)}${done.has(x.id) ? ' · already pulled' : ''}</span></span>
+    <span class="hs-act-text">${esc(x.text.slice(0, 180))}${x.text.length > 180 ? '…' : ''}</span></button>`).join('')}</div>`
+    : '<p style="font-size:13px;color:var(--text-tertiary)">Nothing with text is logged on this deal in HubSpot yet.</p>';
+  closeFormModal();
+  showFormModal({ title: 'From HubSpot', desc: 'Pick one to put in the Comms box, then run the analysis. Nothing changes until you accept the findings.', body: denied + list, confirmLabel: 'Close', onConfirm: () => {} });
+}
+function pickHubspotActivity(i) {
+  const x = _hsAct[i];
+  if (!x) return;
+  closeFormModal();
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  if (commsKind !== 'Call') setCommsKind('Call');
+  set('callDate', x.at ? new Date(x.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+  set('callTranscript', `${x.kind}: ${x.title}\n\n${x.text}`);
+  const imp = d().hubspotImported || (d().hubspotImported = []);
+  if (!imp.includes(x.id)) imp.push(x.id);
+  saveState();
+  const btn = document.getElementById('analyseBtn'); if (btn) btn.focus();
 }
 
 async function analyseCall() {

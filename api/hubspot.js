@@ -4,6 +4,7 @@ import { requireMember } from './_auth.js';
 // Actions (POST JSON):
 //   { action: 'list' }            -> open deals in the EFO Pipeline
 //   { action: 'deal', id: '123' } -> one deal with its contacts, company and owner
+//   { action: 'activity', id: '123' } -> the deal's notes, meetings and calls (e.g. Sybill summaries), newest first
 // This route never writes to HubSpot.
 
 const HS = 'https://api.hubapi.com';
@@ -128,6 +129,38 @@ async function getDeal(id, token) {
   };
 }
 
+// Notes, meetings and calls logged on a deal, as plain text for Comms Analysis
+const ACT = {
+  notes:    { props: ['hs_note_body', 'hs_timestamp'], kind: 'Note', title: () => 'Note', body: p => p.hs_note_body },
+  meetings: { props: ['hs_meeting_title', 'hs_meeting_body', 'hs_internal_meeting_notes', 'hs_timestamp', 'hs_meeting_start_time'], kind: 'Meeting',
+              title: p => p.hs_meeting_title || 'Meeting', body: p => [p.hs_meeting_body, p.hs_internal_meeting_notes].filter(Boolean).join('\n\n') },
+  calls:    { props: ['hs_call_title', 'hs_call_body', 'hs_timestamp'], kind: 'Call', title: p => p.hs_call_title || 'Call', body: p => p.hs_call_body }
+};
+const plain = html => String(html || '')
+  .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d)>/gi, '\n').replace(/<li[^>]*>/gi, '- ')
+  .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  .replace(/\n{3,}/g, '\n\n').trim();
+async function getActivity(id, token) {
+  const out = [], denied = [];
+  for (const [type, cfg] of Object.entries(ACT)) {
+    try {
+      const a = await hs(`/crm/v4/objects/deals/${id}/associations/${type}?limit=100`, token);
+      const ids = (a.results || []).map(r => String(r.toObjectId)).slice(0, 50);
+      if (!ids.length) continue;
+      const r = await hs(`/crm/v3/objects/${type}/batch/read`, token, { method: 'POST', body: JSON.stringify({ properties: cfg.props, inputs: ids.map(x => ({ id: x })) }) });
+      (r.results || []).forEach(o => {
+        const p = o.properties || {}, text = plain(cfg.body(p));
+        if (!text) return;
+        out.push({ id: type + ':' + o.id, kind: cfg.kind, title: plain(cfg.title(p)).slice(0, 140), at: p.hs_meeting_start_time || p.hs_timestamp || o.createdAt || null, text: text.slice(0, 60000) });
+      });
+    } catch (e) {
+      if (e.status === 403) denied.push(type); else throw e;
+    }
+  }
+  out.sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')));
+  return { items: out.slice(0, 30), denied };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: { message: 'Method not allowed' } });
   if (!(await requireMember(req, res))) return;
@@ -141,6 +174,11 @@ export default async function handler(req, res) {
       const id = String(body.id || '').trim();
       if (!/^\d{3,20}$/.test(id)) return res.status(400).json({ error: { message: 'Invalid HubSpot deal ID' } });
       return res.status(200).json({ deal: await getDeal(id, token) });
+    }
+    if (body.action === 'activity') {
+      const id = String(body.id || '').trim();
+      if (!/^\d{3,20}$/.test(id)) return res.status(400).json({ error: { message: 'Invalid HubSpot deal ID' } });
+      return res.status(200).json(await getActivity(id, token));
     }
     return res.status(400).json({ error: { message: 'Unknown action' } });
   } catch (e) {
