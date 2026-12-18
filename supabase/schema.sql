@@ -117,3 +117,7 @@ create trigger snaps_stamp before insert or update on public.pipeline_snapshots
 select relname as table_name, relrowsecurity as rls_on
 from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'
 order by relname;
+
+-- 6. Buyer Plan links (/api/plan) read deals with the server-side secret key (service_role).
+--    Read-only: the route only ever looks up one deal by its share token.
+grant select on public.opps to service_role;
