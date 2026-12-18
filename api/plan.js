@@ -49,10 +49,15 @@ export default async function handler(req, res) {
   try {
     const r = await fetch(`${url}/rest/v1/opps?select=data&data->data->map->>shareToken=eq.${encodeURIComponent(t)}&limit=1`,
       { headers: key.startsWith('eyJ') ? { apikey: key, Authorization: 'Bearer ' + key } : { apikey: key } });   // legacy service_role JWT, or a new sb_secret_ key
-    if (!r.ok) throw new Error('lookup failed');
+    if (!r.ok) {
+      const body = (await r.text()).slice(0, 300);
+      console.error('plan lookup failed', r.status, body);
+      const e = new Error('lookup failed'); e.code = r.status; e.hint = /api key|jwt|unauthor/i.test(body) ? 'key' : ''; throw e;
+    }
     rows = await r.json();
   } catch (e) {
-    return res.status(503).send(page('Try again', '<h1>Something went wrong</h1><p class="lead">Please try the link again in a minute.</p>'));
+    const ref = 'Ref ' + (e.code || 'net') + (e.hint ? '-' + e.hint : '');
+    return res.status(503).send(page('Try again', `<h1>Something went wrong</h1><p class="lead">Please try the link again in a minute.</p><p class="empty" style="font-size:12px">${esc(ref)}</p>`));
   }
   const opp = rows && rows[0] && rows[0].data;
   const map = opp && opp.data && opp.data.map;

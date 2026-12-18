@@ -2283,7 +2283,7 @@ function renderSidebar() {
 }
 
 function isSlideFilled(id) {
-  if (id === 'snapshot')     return !!(d().snapshot.firmName && d().snapshot.firmType && d().snapshot.healthStatus);
+  if (id === 'snapshot')     return !!(d().snapshot.firmName && d().snapshot.firmType);
   if (id === 'stakeholders') return d().stakeholders.length > 0;
   if (id === 'opppov')       return !!(d().opppov && (d().opppov.businessProblem || d().opppov.alternative) || (d().accountpov && d().accountpov.whyChange));
   if (id === 'meddpicc')     return calcScore().yes > 0;
@@ -4474,23 +4474,6 @@ ${(() => {
   </div>
 </div>`;
 })()}
-<div class="sec-div">Pipeline & health</div>
-<div class="field-grid">
-  <div>
-    <div class="field-label">Deal type</div>
-    <div class="chip-group">
-      ${['Land', 'Adopt', 'Expand', 'Renew'].map(v => `<button class="chip${s.journey === v ? ' sel-blue' : ''}" onclick="setDeep('snapshot.journey','${v}');render()">${v}</button>`).join('')}
-    </div>
-  </div>
-  <div>
-    <div class="field-label">Account health</div>
-    <div class="chip-group">
-      <button class="chip${s.healthStatus === 'Green' ? ' sel-green' : ''}" onclick="setDeep('snapshot.healthStatus','Green');render()">Green</button>
-      <button class="chip${s.healthStatus === 'Amber' ? ' sel-amber' : ''}" onclick="setDeep('snapshot.healthStatus','Amber');render()">Amber</button>
-      <button class="chip${s.healthStatus === 'Red' ? ' sel-red' : ''}" onclick="setDeep('snapshot.healthStatus','Red');render()">Red</button>
-    </div>
-  </div>
-</div>
 <div class="sec-div">Situation brief</div>
 <div class="field-full">
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
