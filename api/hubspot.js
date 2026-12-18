@@ -5,6 +5,7 @@ import { requireMember } from './_auth.js';
 //   { action: 'list' }            -> open deals in the EFO Pipeline
 //   { action: 'deal', id: '123' } -> one deal with its contacts, company and owner
 //   { action: 'activity', id: '123' } -> the deal's notes, meetings and calls (e.g. Sybill summaries), newest first
+//   { action: 'note', id: '123', kind, date, participants, summary, text } -> saves a note on the deal (manual comms added in Playbk)
 // This route never writes to HubSpot.
 
 const HS = 'https://api.hubapi.com';
@@ -161,6 +162,21 @@ async function getActivity(id, token) {
   return { items: out.slice(0, 30), denied };
 }
 
+const escH = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+async function addNote(id, b, token, who) {
+  const kind = ['Call', 'Email', 'Proposal'].includes(b.kind) ? b.kind : 'Comms';
+  const head = `<p><strong>${escH(kind)} logged from Playbk</strong>${b.date ? ' · ' + escH(b.date) : ''}${who ? ' · by ' + escH(who) : ''}</p>`;
+  const parts = b.participants ? `<p>Participants: ${escH(String(b.participants).slice(0, 500))}</p>` : '';
+  const sum = b.summary ? `<p><strong>Summary:</strong> ${escH(String(b.summary).slice(0, 3000))}</p>` : '';
+  let text = String(b.text || '').slice(0, 40000);
+  const body = head + parts + sum + (text ? `<p><strong>Original:</strong></p><p>${escH(text).replace(/\n/g, '<br>')}</p>` : '');
+  const r = await hs('/crm/v3/objects/notes', token, { method: 'POST', body: JSON.stringify({
+    properties: { hs_timestamp: new Date().toISOString(), hs_note_body: body },
+    associations: [{ to: { id }, types: [{ associationCategory: 'HUBSPOT_DEFINED', associationTypeId: 214 }] }]
+  }) });
+  return { noteId: r && r.id };
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: { message: 'Method not allowed' } });
   if (!(await requireMember(req, res))) return;
@@ -179,6 +195,16 @@ export default async function handler(req, res) {
       const id = String(body.id || '').trim();
       if (!/^\d{3,20}$/.test(id)) return res.status(400).json({ error: { message: 'Invalid HubSpot deal ID' } });
       return res.status(200).json(await getActivity(id, token));
+    }
+    if (body.action === 'note') {
+      const id = String(body.id || '').trim();
+      if (!/^\d{3,20}$/.test(id)) return res.status(400).json({ error: { message: 'Invalid HubSpot deal ID' } });
+      if (!String(body.text || body.summary || '').trim()) return res.status(400).json({ error: { message: 'Nothing to save' } });
+      try { return res.status(200).json(await addNote(id, body, token, String(body.by || '').slice(0, 120))); }
+      catch (e) {
+        if (e.status === 403) return res.status(403).json({ error: { message: 'the HubSpot key can read but not write notes (add the deal write scope)' } });
+        throw e;
+      }
     }
     return res.status(400).json({ error: { message: 'Unknown action' } });
   } catch (e) {

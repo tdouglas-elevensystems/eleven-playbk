@@ -619,6 +619,7 @@ select.field-input{cursor:pointer}
 .log-medd-fill{height:100%;border-radius:2px;background:var(--green-pip);transition:width 0.3s}
 .log-next{font-size:12px;color:var(--text-secondary)}
 .log-updated{font-size:11px;color:var(--text-tertiary)}
+.hs-sync .link-btn{color:#1175B6;margin:0;font-weight:600}.hs-sync .link-btn.subtle{color:var(--text-tertiary);font-weight:400}
 .hs-dot{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;font-size:12px;font-weight:700;color:#fff;letter-spacing:-0.02em}
 .hs-dot.hs-empty{background:transparent;color:var(--text-tertiary);font-weight:500}
 .log-empty{padding:40px 0;text-align:center;color:var(--text-tertiary);font-size:13px}
@@ -738,6 +739,13 @@ select.field-input{cursor:pointer}
 .date-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:30px;height:30px;border:0;background:none;border-radius:6px;color:var(--text-secondary);cursor:pointer;display:flex;align-items:center;justify-content:center}
 .date-btn:hover{background:var(--bg-tertiary);color:#1175B6}
 .date-native{position:absolute;right:4px;bottom:0;width:30px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+.hs-sync{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:12px;color:var(--text-secondary);margin:0 0 12px}
+.hs-dot{width:7px;height:7px;border-radius:50%;background:#00B300;display:inline-block}
+.link-btn.subtle{color:var(--text-tertiary)}
+.call-form-wrap{margin-top:14px}.call-form-summary{cursor:pointer;font-size:13px;font-weight:500;color:#1175B6;padding:8px 0;list-style:none}
+.call-form-summary::-webkit-details-marker{display:none}.call-form-wrap[open] .call-form-summary{margin-bottom:8px}
+.comms-kind-row .pdf-attach{display:inline-flex;align-items:center}
+.call-finding-count.has-pending{background:#1175B6;color:#fff;border-color:#1175B6}
 .new-find,.nav-new{display:inline-block;font-size:10.5px;font-weight:600;line-height:1;padding:3px 7px;border-radius:10px;background:var(--bg-info);color:var(--text-info);vertical-align:middle}
 .nav-new{margin-left:6px;background:rgba(133,183,235,0.18);color:#85b7eb}
 .auto-tag{background:var(--bg-info);color:var(--text-info)}.call-toggle.accept-all{color:var(--text-success);font-weight:600}
@@ -1781,7 +1789,7 @@ function renderMobile() {
         const btn = document.createElement('button');
         const filled = isSlideFilled(s.id);
         btn.className = 'nav-pill' + (opp().currentSlide === actualIdx ? ' active' : '');
-        btn.innerHTML = s.title + (s.id === 'calls' && autoPending(opp()) ? `<span class="nav-new">${autoPending(opp())}</span>` : '') + `<span class="nav-pip${filled ? ' filled' : ''}"></span>`;
+        btn.innerHTML = s.title + (s.id === 'calls' && autoPending(opp()) ? `<span class="nav-new" title="${autoPending(opp())} findings from HubSpot calls to review">${autoPending(opp())}</span>` : '') + `<span class="nav-pip${filled ? ' filled' : ''}"></span>`;
         btn.onclick = () => { opp().currentSlide = actualIdx; closeDrawer(); render(); };
         drawerNav.appendChild(btn);
       });
@@ -2260,7 +2268,7 @@ function renderSidebar() {
     const btn = document.createElement('button');
     const filled = isSlideFilled(s.id);
     btn.className = 'nav-pill' + (opp().currentSlide === actualIdx ? ' active' : '');
-    btn.innerHTML = s.title + (s.id === 'calls' && autoPending(opp()) ? `<span class="nav-new">${autoPending(opp())}</span>` : '') + `<span class="nav-pip${filled ? ' filled' : ''}"></span>`;
+    btn.innerHTML = s.title + (s.id === 'calls' && autoPending(opp()) ? `<span class="nav-new" title="${autoPending(opp())} findings from HubSpot calls to review">${autoPending(opp())}</span>` : '') + `<span class="nav-pip${filled ? ' filled' : ''}"></span>`;
     btn.onclick = () => { opp().currentSlide = actualIdx; render(); };
     nav.appendChild(btn);
   });
@@ -3622,7 +3630,7 @@ function buildPipelinePage() {
     const slips = (dl.slips || []).length;
     const fcTitle = fs.source === 'ae' ? `Your call${dl.fcReason ? ': ' + dl.fcReason : ' (no reason given)'}` : fs.source === 'stage' ? 'Stage default' : 'From MEDDPICC (no stage set)';
     return `<tr onclick="openOpp(${i})">
-  <td><div class="log-name">${esc(a.name)}${autoPending(a) ? ` <span class="new-find" title="Found automatically in HubSpot calls and notes">${autoPending(a)} new</span>` : ''}</div><div class="log-sub">${esc(s.firmType || '—')}${s.journey ? ' · ' + esc(s.journey) : ''}${sourceLabel(s) ? ' · ' + esc(sourceLabel(s)) : ''}${territoryOf(s) ? ' · ' + esc(territoryOf(s)) : ''}${s.hubspotId ? '' : ' · <span style="color:var(--text-warning)" title="Add the HubSpot deal ID on the Snapshot so this deal syncs">No HubSpot ID</span>'}</div></td>
+  <td><div class="log-name">${esc(a.name)}${autoPending(a) ? ` <span class="new-find" title="Findings from HubSpot calls and notes, waiting for review">${autoPending(a)} to review</span>` : ''}</div><div class="log-sub">${esc(s.firmType || '—')}${s.journey ? ' · ' + esc(s.journey) : ''}${sourceLabel(s) ? ' · ' + esc(sourceLabel(s)) : ''}${territoryOf(s) ? ' · ' + esc(territoryOf(s)) : ''}${s.hubspotId ? '' : ' · <span style="color:var(--text-warning)" title="Add the HubSpot deal ID on the Snapshot so this deal syncs">No HubSpot ID</span>'}</div></td>
   <td>${stageSelectHTML(a, i)}${dl.stage && inDays !== null ? `<div class="days-in">${inDays}d in stage</div>` : ''}</td>
   <td><div class="log-arr">${oppARR(a) ? fmtARR(oppARR(a)) : '—'}</div>${pricingBreakdown(s).discount ? `<div class="log-sub" title="${esc(pricingBreakdown(s).discountLabel || 'Subscription discount')}">after ${pricingBreakdown(s).discPct}% off</div>` : ''}</td>
   <td><div class="log-arr">${oppImpl(a) ? fmtARR(oppImpl(a)) : '—'}</div></td>
@@ -5760,7 +5768,7 @@ function buildCalls() {
       ${c.kind && c.kind !== 'Call' ? `<span class="call-kind">${esc(c.kind)}</span>` : ''}${c.fileName ? `<span class="call-participants" title="${esc(c.fileName)}">${esc(c.fileName.length > 34 ? c.fileName.slice(0, 32) + '…' : c.fileName)}</span>` : ''}
       <span class="call-participants">${esc(c.participants || '')}${c.ourTeam ? ` · <span style="opacity:0.7">our: ${esc(c.ourTeam)}</span>` : ''}</span>
       ${c.auto ? `<span class="call-kind auto-tag" title="${esc(c.title || '')}">Auto from HubSpot</span>` : ''}
-      ${c.findings && c.findings.length ? `<span class="call-finding-count">${accepted} applied · ${pending} pending</span>` : ''}
+      ${c.findings && c.findings.length ? `<span class="call-finding-count${pending ? ' has-pending' : ''}" title="${pending} finding${pending === 1 ? '' : 's'} to review">${pending ? pending + ' to review' : accepted + ' applied'}${pending && accepted ? ' · ' + accepted + ' applied' : ''}</span>` : ''}
       ${(() => { const m = (c.findings || []).filter(f => (f.missed && !f.status) || f.legacyUnresolved).length; return m ? `<span class="call-finding-count missed">${m} to re-check</span>` : ''; })()}
     </div>
     <div style="display:flex;align-items:center;gap:8px">
@@ -5786,7 +5794,10 @@ function buildCalls() {
 
   return `${oppNameBadge()}<div class="slide-title">Comms Analysis</div>
 ${commsRepairBanner()}
+${hsSyncBar()}
 ${callsHTML}
+<details class="call-form-wrap" id="commsFormWrap" ${_commsFormOpen ? 'open' : ''} ontoggle="_commsFormOpen=this.open">
+<summary class="call-form-summary">+ Add something that isn't in HubSpot <span class="fmt-hint">an email thread, a proposal PDF, or notes from a call Sybill missed</span></summary>
 <div class="call-form">
   <div class="call-form-title">Add a comms update</div>
   <div class="field-grid" style="grid-template-columns:1fr 1fr 1fr">
@@ -5807,8 +5818,7 @@ ${callsHTML}
     <span class="chip-group" id="commsKind" role="group" aria-label="Comms type">
       ${['Call', 'Email', 'Proposal'].map(k => `<button class="chip${commsKind === k ? ' sel-blue' : ''}" data-kind="${k}" onclick="setCommsKind('${k}')">${k}</button>`).join('')}
     </span>
-    ${d().snapshot && d().snapshot.hubspotId ? `<button class="action-btn" onclick="openHubspotActivity()" title="Pick a meeting, call or note logged in HubSpot (for example a Sybill summary)">From HubSpot</button>` : ''}
-    <label class="action-btn pdf-attach" title="Read a PDF (e.g. a proposal deck) into the box below">Attach PDF<input type="file" accept="application/pdf,.pdf" onchange="attachCommsPdf(this)" hidden></label>
+    <label class="chip pdf-attach" title="Read a PDF (e.g. a proposal deck) into the box below">Attach PDF<input type="file" accept="application/pdf,.pdf" onchange="attachCommsPdf(this)" hidden></label>
     <span id="pdfStatus" class="pdf-status">${_commsPdfName ? esc(_commsPdfName) + ' attached' : ''}</span>
   </div>
   <div class="field-full">
@@ -5822,7 +5832,8 @@ ${callsHTML}
     <span id="commsKindHint" style="font-size:11px;color:var(--text-tertiary)">${commsKind === 'Proposal' ? 'Checks pricing, commitments, people and gaps against the plan. You review before anything is applied.' : 'Claude will map findings to your Qualification, POV, stakeholders, and gaps. You review before anything is applied.'}</span>
   </div>
   <div id="analyseError" style="font-size:12px;color:var(--text-danger);margin-top:8px;display:none"></div>
-</div>`;
+</div>
+</details>`;
 }
 
 function toggleCall(ci) {
@@ -5851,7 +5862,7 @@ function removeCall(ci) {
 }
 
 /* ── Comms type + PDF attach ── */
-let commsKind = 'Call';          // 'Call' | 'Email' | 'Proposal'
+let commsKind = 'Email';          // 'Call' | 'Email' | 'Proposal'
 let _commsPdfName = '';
 const PDFJS_VER = '3.11.174';
 let _pdfjsPromise = null;
@@ -5994,14 +6005,14 @@ function autoPending(a) {
   return a && a.data ? (a.data.calls || []).filter(c => c.auto).reduce((t, c) => t + (c.findings || []).filter(f => !f.status).length, 0) : 0;
 }
 function isTyping() { const el = document.activeElement; return !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)); }
-async function autoAnalyseHubspot() {
-  if (_autoBusy || !sb || !cloudUser || !cloudReady) return;
+async function autoAnalyseHubspot(only) {
+  if (_autoBusy || !sb || !cloudUser || !cloudReady) return -1;
   _autoBusy = true;
   let added = 0;
   try {
-    const deals = opps.filter(a => a && a.data && isOpenDeal(a) && a.data.snapshot && a.data.snapshot.hubspotId);
+    const deals = only ? [only] : opps.filter(a => a && a.data && isOpenDeal(a) && a.data.snapshot && a.data.snapshot.hubspotId);
     for (const a of deals) {
-      if (Date.now() - (a.data.hubspotScanAt || 0) < AUTO_RESCAN_MS) continue;
+      if (!only && Date.now() - (a.data.hubspotScanAt || 0) < AUTO_RESCAN_MS) continue;
       let r;
       try { r = await hsCall({ action: 'activity', id: a.data.snapshot.hubspotId }); } catch (e) { continue; }
       a.data.hubspotScanAt = Date.now();
@@ -6022,7 +6033,45 @@ async function autoAnalyseHubspot() {
       saveState();
     }
   } finally { _autoBusy = false; }
-  if (added && !isTyping()) render();
+  if (!only && added && !isTyping()) render();
+  return added;
+}
+let _commsFormOpen = false, _commsFromHs = '', _hsChecking = false;
+function hsSyncBar() {
+  const s = d().snapshot || {};
+  if (!s.hubspotId) return `<div class="hs-sync"><span>Add the HubSpot deal ID on Snapshot and Playbk will bring in this deal's meetings, calls and notes automatically.</span></div>`;
+  const at = d().hubspotScanAt;
+  const when = at ? new Date(at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'not yet';
+  return `<div class="hs-sync"><span class="hs-dot"></span><span>Synced with HubSpot · checked ${esc(when)}</span>
+    <button class="link-btn" onclick="checkHubspotNow()" ${_hsChecking ? 'disabled' : ''}>${_hsChecking ? 'Checking…' : 'Check now'}</button>
+    <button class="link-btn subtle" onclick="openHubspotActivity()" title="Pick any meeting, call or note on this deal, including ones older than 30 days">Pick an older one</button></div>`;
+}
+async function checkHubspotNow() {
+  const a = opp();
+  if (!a || _hsChecking) return;
+  if (!sb || !cloudUser || !cloudReady) { showModal({ title: 'Sign in first', desc: 'Sign in to Playbk to check HubSpot.', confirmLabel: 'OK', onConfirm: () => {} }); return; }
+  _hsChecking = true; renderCurrentSlide();
+  let n = -1;
+  for (let i = 0; i < 20 && n < 0; i++) { n = await autoAnalyseHubspot(a); if (n < 0) await new Promise(r => setTimeout(r, 1500)); }
+  _hsChecking = false;
+  cloudChip(n > 0 ? `${n} new from HubSpot` : 'Nothing new in HubSpot');
+  if (opp() === a) renderCurrentSlide();
+}
+// Manual entries (email, proposal, missed call) are also saved as a note on the HubSpot deal
+async function logCommsToHubspot(a, call) {
+  const id = a && a.data && a.data.snapshot && a.data.snapshot.hubspotId;
+  if (!id || !call || !sb || !cloudUser) return;
+  try {
+    const r = await hsCall({ action: 'note', id, by: cloudUser, kind: call.kind || 'Call', date: call.date || '', participants: call.participants || '',
+      summary: call.summary || '', text: call.fileName ? `(from ${call.fileName})\n\n${call.transcript || ''}` : (call.transcript || '') });
+    if (r && r.noteId) {
+      call.hubspotId = 'notes:' + r.noteId;
+      const imp = a.data.hubspotImported || (a.data.hubspotImported = []);
+      if (!imp.includes(call.hubspotId)) imp.push(call.hubspotId);
+      saveState();
+      cloudChip('Saved to HubSpot as a note');
+    }
+  } catch (e) { cloudChip('Analysed, but not saved to HubSpot: ' + (e.message || 'error'), true); }
 }
 function acceptAllFindings(ci) {
   const call = d().calls && d().calls[ci];
@@ -6055,8 +6104,10 @@ function pickHubspotActivity(i) {
   const x = _hsAct[i];
   if (!x) return;
   closeFormModal();
+  _commsFormOpen = true; const wrap = document.getElementById('commsFormWrap'); if (wrap) wrap.open = true;
   const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
   if (commsKind !== 'Call') setCommsKind('Call');
+  _commsFromHs = x.id;
   set('callDate', x.at ? new Date(x.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
   set('callTranscript', `${x.kind}: ${x.title}\n\n${x.text}`);
   const imp = d().hubspotImported || (d().hubspotImported = []);
@@ -6252,12 +6303,15 @@ Return this exact structure — all three keys required:
     });
 
     if (auto) { _target.updatedAt = Date.now(); saveState(); return; }
+    const fromHs = _commsFromHs; _commsFromHs = '';
+    if (fromHs) tdata.calls[0].hubspotId = fromHs;
+    else logCommsToHubspot(_target, tdata.calls[0]);
     setAnalysing(false);
     if (_target === opp()) {
       // Clear the sent comms; keep "Our team" since it rarely changes between calls
       const ourTeamKeep = (document.getElementById('callOurTeam') || {}).value || '';
       ['callTranscript', 'callDate', 'callParticipants'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
-      commsKind = 'Call'; _commsPdfName = '';
+      commsKind = 'Email'; _commsPdfName = ''; _commsFormOpen = false;
       _commsDraft = { oppId: _target.id, vals: { callOurTeam: ourTeamKeep } };
       renderCurrentSlide();
     } else {
