@@ -720,6 +720,37 @@ select.field-input{cursor:pointer}
 .days-in{font-size:10px;color:var(--text-tertiary);margin-top:3px}
 .stage-select{font-size:11.5px;font-family:var(--font);padding:3px 6px;border-radius:6px;border:0.5px solid var(--border-mid);background:var(--bg-primary);color:var(--text-primary);max-width:124px;cursor:pointer}
 .stage-select.unset{color:var(--text-warning);border-color:var(--border-warning)}
+.db-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:0.5px solid var(--border-mid);margin:4px 0 16px}
+.db-tab{font:inherit;font-size:13px;min-height:40px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);cursor:pointer}
+.db-tab.on{color:var(--text-info);border-bottom-color:var(--text-info);font-weight:600}
+.db-tab:focus-visible{outline:2px solid var(--text-info);outline-offset:-2px}
+.db-note{background:var(--bg-warning);color:var(--text-warning);border:0.5px solid var(--border-warning);border-radius:var(--radius-md);padding:9px 12px;font-size:12.5px;margin-bottom:14px}
+.db-head h2{font-size:22px;line-height:1.2;font-weight:600;letter-spacing:-0.01em;margin:0 0 4px}
+.db-head p,.db-lead{font-size:13px;color:var(--text-secondary);margin:0 0 14px;max-width:90ch}
+.db-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:14px}
+.db-kv{font-size:21px;font-weight:600;letter-spacing:-0.02em;line-height:1.1}
+.db-kl{font-size:11.5px;color:var(--text-secondary);margin-top:4px}.db-ks{font-size:11.5px;margin-top:6px}
+.db-good{color:var(--text-success)}.db-bad{color:var(--text-danger)}.db-warn{color:var(--text-warning)}.db-sub{color:var(--text-tertiary);font-size:12px;font-weight:400}
+.db-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px;margin-bottom:12px}
+.db-grid.two{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}
+.db-panel{border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:14px 16px;min-width:0}
+.db-panel h3{font-size:13.5px;font-weight:600;margin:0 0 10px}
+.db-bar{display:grid;grid-template-columns:minmax(90px,140px) minmax(0,1fr) 72px;gap:10px;align-items:center;padding:5px 0;font-size:12.5px}
+.db-bar .link-btn{font-size:12.5px;text-align:left}
+.db-track{background:var(--bg-tertiary);border-radius:4px;height:20px;display:flex;align-items:center}
+.db-fill{height:20px;border-radius:4px;color:#fff;font-size:11.5px;font-weight:600;display:flex;align-items:center;padding-left:7px;white-space:nowrap;overflow:hidden}
+.db-empty{font-size:11.5px;color:var(--text-tertiary);padding-left:7px}
+.db-right{text-align:right;font-size:11.5px;color:var(--text-tertiary);font-variant-numeric:tabular-nums}
+.db-scroll{overflow-x:auto}
+.db-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.db-table th{text-align:left;font-size:10.5px;letter-spacing:0.06em;text-transform:uppercase;color:var(--text-tertiary);font-weight:600;padding:7px 8px;border-bottom:0.5px solid var(--border-mid);white-space:nowrap}
+.db-table td{padding:8px;border-bottom:0.5px solid var(--border-light);vertical-align:middle}
+.db-table td .link-btn{text-align:left}.db-table .forecast-badge,.db-table td:nth-child(4){white-space:nowrap}
+.db-meter{display:inline-block;width:90px;height:6px;border-radius:3px;background:var(--bg-tertiary);vertical-align:middle;overflow:hidden}
+.db-meter.wide{display:block;width:100%;margin:5px 0 4px}.db-meter i{display:block;height:100%;border-radius:3px}
+.db-list{margin:0;padding-left:18px;font-size:12.5px;line-height:1.7}
+.db-hy{padding:6px 0}.db-hy-top{display:flex;justify-content:space-between;font-size:12.5px}
+@media(max-width:600px){.db-bar{grid-template-columns:90px minmax(0,1fr) 56px;gap:6px}}
 .pipe-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.25fr);gap:8px;margin-bottom:14px}
 .pipe-cell{background:var(--bg-secondary);border:0.5px solid var(--border-light);border-radius:var(--radius-md);padding:10px 12px;min-width:0}
 .pipe-cell .pc-label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;color:var(--text-tertiary);font-weight:500}
@@ -1111,6 +1142,9 @@ let showThemes = false;
 let dashSort = 'qual-desc';   // qual-desc | qual-asc | arr-desc | health-desc | recent
 let dashTerritory = 'all';    // all | <territory> | none
 let dashFirmType = 'all';     // all | <firmType value>
+let pipeMode = 'pipeline';    // pipeline | dashboard (both live under showPipeline)
+let dashTab = 'overview';     // overview | week | risk | closed
+let dashCompare = 'last';     // last | month | quarter
 let pipeSort = { key: 'forecast', dir: 'desc' };  // sortable pipeline columns
 
 const MEDD = [
@@ -1447,6 +1481,7 @@ function hubspotSyncRows() {
 }
 // Open the deal linked to a HubSpot ID when the page is opened with #hs=<id>
 function openFromHash() {
+  if (location.hash === '#dashboard') { history.replaceState(null, '', location.pathname + location.search); showDashboardView(); return; }
   const m = (location.hash || '').match(/^#hs=(\d+)/);
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
@@ -1737,7 +1772,7 @@ function renderMobile() {
   const sub = document.getElementById('mobileSubtitle');
   if (sub) {
     if (showThemes) sub.textContent = 'Themes';
-    else if (showPipeline) sub.textContent = 'Pipeline';
+    else if (showPipeline) sub.textContent = pipeMode === 'dashboard' ? 'Dashboard' : 'Pipeline';
     else if (showDashboard) sub.textContent = 'Dashboard';
     else if (opp()) sub.textContent = opp().name.length > 20 ? opp().name.slice(0, 18) + '…' : opp().name;
   }
@@ -2158,11 +2193,17 @@ function renderTopNav(el, beforeNav) {
   const topPillStyle = 'font-size:11px;letter-spacing:0.06em;text-transform:uppercase;font-weight:600;border-radius:8px';
   const openCount = opps.filter(a => isOpenDeal(a)).length;
   const pipeBtn = document.createElement('button');
-  pipeBtn.className = 'nav-pill' + ((showPipeline || showDashboard) && !showThemes ? ' active' : '');
+  pipeBtn.className = 'nav-pill' + ((showPipeline || showDashboard) && !showThemes && pipeMode !== 'dashboard' ? ' active' : '');
   pipeBtn.style.cssText = topPillStyle;
   pipeBtn.innerHTML = `PIPELINE${openCount ? ` <span style="font-size:10px;font-weight:600;background:rgba(255,255,255,0.12);color:rgba(255,255,255,0.7);border-radius:10px;padding:1px 7px;margin-left:4px;letter-spacing:0">${openCount}</span>` : ''}`;
-  pipeBtn.onclick = () => { showPipeline = true; showDashboard = false; showThemes = false; if (beforeNav) beforeNav(); render(); };
+  pipeBtn.onclick = () => { showPipeline = true; showDashboard = false; showThemes = false; pipeMode = 'pipeline'; if (beforeNav) beforeNav(); render(); };
   el.appendChild(pipeBtn);
+  const dashBtn = document.createElement('button');
+  dashBtn.className = 'nav-pill' + (showPipeline && !showThemes && pipeMode === 'dashboard' ? ' active' : '');
+  dashBtn.style.cssText = topPillStyle;
+  dashBtn.textContent = 'DASHBOARD';
+  dashBtn.onclick = () => { if (beforeNav) beforeNav(); showDashboardView(); };
+  el.appendChild(dashBtn);
   const themesBtn = document.createElement('button');
   themesBtn.className = 'nav-pill' + (showThemes ? ' active' : '');
   themesBtn.style.cssText = topPillStyle;
@@ -2235,7 +2276,7 @@ let _lastViewKey = '';
 let _lastRenderedOppId = null;
 function currentViewKey() {
   if (showThemes) return 'themes';
-  if (showPipeline || showDashboard) return 'pipeline';
+  if (showPipeline || showDashboard) return 'pipeline:' + pipeMode + ':' + dashTab;
   return 'opp:' + (opp() ? (opp().id || currentOpp) : '') + ':' + (opp() ? opp().currentSlide : '');
 }
 function findScrollHost(el) {
@@ -2276,6 +2317,13 @@ function _renderSlideBody(c) {
     const slide = document.createElement('div');
     slide.className = 'slide visible';
     slide.innerHTML = buildThemesPage();
+    c.appendChild(slide);
+    return;
+  }
+  if (showPipeline && pipeMode === 'dashboard') {
+    const slide = document.createElement('div');
+    slide.className = 'slide visible';
+    slide.innerHTML = buildDashboardPage();
     c.appendChild(slide);
     return;
   }
@@ -3645,6 +3693,312 @@ function buildOnboarding() {
 <button class="onboarding-cta" onclick="addOpp()">Create your first opportunity →</button>
 </div>`;
 }
+
+/* ================================================================
+   DASHBOARD — read the business. Pipeline is where deals are worked;
+   the Dashboard shows funnel, coverage against plan, week-over-week
+   change, risk, hygiene and closed history. Values come from Playbk
+   (ARR, stage, forecast, MEDDPICC) and from the HubSpot data cached on
+   each deal (last contact). Weekly snapshots live in Supabase
+   (pipeline_snapshots) and power the trend and the comparisons.
+   ================================================================ */
+// Per-company plan settings. Eleven: 20 new families in 2027 at the $63,250 blended rate.
+const DASH_PLAN = { label: '2027 plan', newArr: 1265000, coverage: 3 };
+// HubSpot stage probabilities, used for the weighted forecast
+const DASH_PROB = { discovery: 0.10, qualification: 0.25, alignment: 0.50, scope: 0.65, commitment: 0.90 };
+const DASH_STAGES = ['discovery', 'qualification', 'alignment', 'scope', 'commitment'];
+const DASH_TABS = [['overview', 'Overview'], ['week', 'This week'], ['risk', 'Risk and hygiene'], ['closed', 'Closed']];
+let dashSnaps = null, dashSnapNote = '', dashSnapBusy = false, dashSnapSavedFor = '';
+
+function showDashboardView() { showPipeline = true; showThemes = false; showDashboard = false; pipeMode = 'dashboard'; render(); }
+function setDashTab(t) { dashTab = t; renderCurrentSlide(); }
+function setDashCompare(v) { dashCompare = v; renderCurrentSlide(); }
+function dashMoney(n) { return n > 0 ? fmtARR(n) : '$0'; }
+function dashPac(ms) { return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
+// Week key: the Monday of the current week (Pacific), YYYY-MM-DD
+function dashWeekKey(ms) {
+  const d = new Date(dashPac(ms || Date.now()) + 'T12:00:00');
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+function dashDays(ms) { return ms ? Math.floor((Date.now() - ms) / DAY_MS) : null; }
+function dashParseDay(s) {
+  if (!s) return null;
+  const t = parseLooseDate(String(s)); if (t) return t;
+  const p = Date.parse(String(s)); return isNaN(p) ? null : p;
+}
+// Most recent touch: a logged call or HubSpot's last contact, whichever is later
+function dashLastTouch(a) {
+  let best = null;
+  (a.data.calls || []).forEach(c => { const t = dashParseDay(c.date); if (t && t <= Date.now() + DAY_MS && (!best || t > best)) best = t; });
+  const h = a.data.snapshot && a.data.snapshot.hubspot;
+  const hc = h && h.lastContact ? Date.parse(h.lastContact) : null;
+  if (hc && !isNaN(hc) && (!best || hc > best)) best = hc;
+  return best;
+}
+function dashMedd(a) { const m = meddYesFor(a.data); return m.total ? Math.round(m.yes / m.total * 100) : 0; }
+function dashEB(a) { const ma = (a.data.meddpicc && a.data.meddpicc.meddAnswers) || {}; return [0, 1, 2, 3].every(i => ma['economic_buyer_' + i] === 'yes'); }
+function dashCreated(a) { const n = parseInt(String(a.id || '').split('_')[0], 10); return n > 1e12 ? n : 0; }
+function dashRow(a) {
+  const dl = dealOf(a);
+  return { id: a.id, name: a.name, stage: dl.stage || '', arr: oppARR(a), fc: forecastStatus(a).cat,
+           close: (a.data.snapshot && a.data.snapshot.renewalQ) || '', medd: dashMedd(a), eb: dashEB(a) };
+}
+function dashTotals(rows) {
+  const pipe = rows.filter(r => DASH_PROB[r.stage] !== undefined);
+  return { n: pipe.length, arr: pipe.reduce((t, r) => t + (r.arr || 0), 0),
+           w: pipe.reduce((t, r) => t + (r.arr || 0) * DASH_PROB[r.stage], 0),
+           scoped: pipe.filter(r => r.arr > 0).length };
+}
+
+// ── Snapshots (Supabase) ──
+async function dashLoadSnaps() {
+  if (dashSnapBusy || dashSnaps) return;
+  if (!sb || !cloudUser) { dashSnaps = []; dashSnapNote = 'Weekly history is kept in the shared database, so it starts once you are signed in.'; return; }
+  dashSnapBusy = true;
+  try {
+    const { data, error } = await sb.from('pipeline_snapshots').select('week,data').order('week', { ascending: true }).limit(60);
+    if (error) throw error;
+    dashSnaps = data || [];
+    dashSnapNote = '';
+  } catch (e) {
+    dashSnaps = [];
+    dashSnapNote = 'Weekly history needs the pipeline_snapshots table. Run the latest supabase/schema.sql once in Supabase.';
+  }
+  dashSnapBusy = false;
+  dashSaveSnap();
+  if (showPipeline && pipeMode === 'dashboard') renderCurrentSlide();
+}
+// Keep this week's row current: the last state seen in a week is that week's snapshot
+async function dashSaveSnap() {
+  if (!sb || !cloudUser || dashSnapNote) return;
+  const week = dashWeekKey(), rows = opps.filter(a => a && a.data && isOpenDeal(a)).map(dashRow);
+  const sig = week + ':' + JSON.stringify(rows);
+  if (sig === dashSnapSavedFor) return;
+  dashSnapSavedFor = sig;
+  const data = { at: Date.now(), deals: rows };
+  try {
+    const { error } = await sb.from('pipeline_snapshots').upsert({ week, data });
+    if (error) throw error;
+    const i = dashSnaps.findIndex(s => s.week === week);
+    if (i >= 0) dashSnaps[i] = { week, data }; else dashSnaps.push({ week, data });
+  } catch (e) { /* history is best-effort; the live view still works */ }
+}
+function dashBaseline() {
+  if (!dashSnaps || !dashSnaps.length) return null;
+  const thisWeek = dashWeekKey();
+  const past = dashSnaps.filter(s => s.week < thisWeek);
+  if (!past.length) return null;
+  if (dashCompare === 'month') {
+    const cut = dashWeekKey(Date.now() - 28 * DAY_MS);
+    return past.filter(s => s.week <= cut).pop() || past[0];
+  }
+  if (dashCompare === 'quarter') {
+    const d = new Date(dashPac(Date.now()) + 'T12:00:00'), q = new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
+    const cut = dashWeekKey(q.getTime());
+    return past.find(s => s.week >= cut) || past[past.length - 1];
+  }
+  return past[past.length - 1];
+}
+
+// ── Page ──
+function buildDashboardPage() {
+  if (opps.length === 0) return buildOnboarding();
+  if (dashSnaps === null) setTimeout(dashLoadSnaps, 0); else setTimeout(dashSaveSnap, 0);
+  const FIRM_TYPES = ['Single-family office', 'Multi-family office', 'Institutional WM', 'RIA', 'Private bank'];
+  const matches = a => (dashFirmType === 'all' || ((a.data && a.data.snapshot && a.data.snapshot.firmType) || '') === dashFirmType)
+    && (dashTerritory === 'all' || territoryOf(a.data && a.data.snapshot) === (dashTerritory === 'none' ? '' : dashTerritory));
+  const all = opps.map((a, i) => ({ a, i })).filter(o => o.a && o.a.data && matches(o.a));
+  const open = all.filter(o => isOpenDeal(o.a));
+  const pipe = open.filter(o => DASH_PROB[dealOf(o.a).stage] !== undefined);
+  const tof = open.length - pipe.length;
+  const closed = all.filter(o => !o.a.archived && isClosed(o.a));
+  const ids = new Set(all.map(o => o.a.id));
+  const base = dashBaseline();
+  const baseRows = base ? (base.data.deals || []).filter(r => ids.has(r.id) || !opps.some(a => a.id === r.id)) : null;
+  const T = dashTotals(pipe.map(o => dashRow(o.a))), B = baseRows ? dashTotals(baseRows) : null;
+  const baseLabel = base ? 'vs week of ' + new Date(base.week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+
+  const tabs = `<div class="db-tabs" role="tablist" aria-label="Dashboard views">${DASH_TABS.map(([id, l]) =>
+    `<button role="tab" aria-selected="${dashTab === id}" class="db-tab${dashTab === id ? ' on' : ''}" onclick="setDashTab('${id}')">${l}</button>`).join('')}</div>`;
+  const toolbar = `<div class="pipe-toolbar">
+  <select class="dash-firm-select" aria-label="Segment" onchange="setDashFirmType(this.value)">
+    <option value="all"${dashFirmType === 'all' ? ' selected' : ''}>All segments</option>
+    ${FIRM_TYPES.map(t => `<option value="${esc(t)}"${dashFirmType === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+  </select>
+  <select class="dash-firm-select" aria-label="Territory" onchange="setDashTerritory(this.value)">
+    <option value="all"${dashTerritory === 'all' ? ' selected' : ''}>All territories</option>
+    ${TERRITORIES.map(t => `<option value="${t}"${dashTerritory === t ? ' selected' : ''}>${t}</option>`).join('')}
+    <option value="none"${dashTerritory === 'none' ? ' selected' : ''}>No state set</option>
+  </select>
+  <select class="dash-firm-select" aria-label="Compare to" onchange="setDashCompare(this.value)">
+    <option value="last"${dashCompare === 'last' ? ' selected' : ''}>Compare to last week</option>
+    <option value="month"${dashCompare === 'month' ? ' selected' : ''}>Compare to 4 weeks ago</option>
+    <option value="quarter"${dashCompare === 'quarter' ? ' selected' : ''}>Compare to start of quarter</option>
+  </select>
+</div>`;
+  const note = dashSnapNote ? `<div class="db-note">${esc(dashSnapNote)}</div>` : '';
+  let body = '';
+  if (dashTab === 'week') body = dashWeekTab(pipe, all, base, baseRows, T, B, baseLabel);
+  else if (dashTab === 'risk') body = dashRiskTab(pipe);
+  else if (dashTab === 'closed') body = dashClosedTab(closed);
+  else body = dashOverviewTab(pipe, tof, T, B, baseLabel);
+  return `<div class="slide-title">Dashboard</div>${toolbar}${tabs}${note}${body}`;
+}
+
+function dashDelta(now, then, fmt, goodUp) {
+  if (then === null || then === undefined) return '<span class="db-sub">First week of history</span>';
+  const d = now - then;
+  if (!d) return '<span class="db-sub">No change</span>';
+  const up = d > 0, good = goodUp ? up : !up;
+  return `<span class="${good ? 'db-good' : 'db-bad'}">${up ? '+' : '−'}${fmt(Math.abs(d))}</span>`;
+}
+function dashKpi(v, l, sub, cls) { return `<div class="pipe-cell"><div class="db-kv ${cls || ''}">${v}</div><div class="db-kl">${l}</div><div class="db-ks">${sub}</div></div>`; }
+function dashBar(label, sub, pct, text, right, color) {
+  return `<div class="db-bar"><div><b>${label}</b>${sub ? ` <span class="db-sub">${sub}</span>` : ''}</div>
+  <div class="db-track">${pct > 0 ? `<div class="db-fill" style="width:${Math.max(pct, 8)}%;background:${color || '#185fa5'}">${text}</div>` : `<span class="db-empty">${text || 'None yet'}</span>`}</div>
+  <div class="db-right">${right || ''}</div></div>`;
+}
+
+function dashOverviewTab(pipe, tof, T, B, baseLabel) {
+  const cov = T.arr / DASH_PLAN.newArr;
+  const medd = pipe.length ? Math.round(pipe.reduce((t, o) => t + dashMedd(o.a), 0) / pipe.length) : 0;
+  const eb = pipe.filter(o => dashEB(o.a)).length;
+  const late = pipe.filter(o => DASH_STAGES.indexOf(dealOf(o.a).stage) >= 2).length;
+  const head = `<div class="db-head"><h2>${T.n} open deal${T.n === 1 ? '' : 's'}, ${dashMoney(T.arr)} scoped${late ? `, ${late} past Qualification` : ', none past Qualification yet'}</h2>
+  <p>Coverage of the ${DASH_PLAN.label} (${DASH_PLAN.newArr >= 1e6 ? '$' + (DASH_PLAN.newArr / 1e6).toFixed(2) + 'M' : fmtARR(DASH_PLAN.newArr)} new ARR) is ${cov.toFixed(2)}x against a ${DASH_PLAN.coverage}x benchmark. Deals with no ARR count as $0 until scoped.${tof ? ` ${tof} more at Top of Funnel, not counted.` : ''}${baseLabel ? ` Changes are ${baseLabel}.` : ''}</p></div>`;
+  const kpis = `<div class="db-kpis">
+    ${dashKpi(dashMoney(T.arr), 'Scoped pipeline (ARR)', dashDelta(T.arr, B && B.arr, fmtARR, true))}
+    ${dashKpi(dashMoney(T.w), 'Weighted forecast', dashDelta(T.w, B && B.w, fmtARR, true))}
+    ${dashKpi(cov.toFixed(2) + 'x', 'Coverage of ' + DASH_PLAN.label, `<span class="db-sub">Healthy is ${DASH_PLAN.coverage}x</span>`, cov >= DASH_PLAN.coverage ? 'db-good' : 'db-bad')}
+    ${dashKpi(`${T.scoped} / ${T.n}`, 'Deals scoped with ARR', dashDelta(T.scoped, B && B.scoped, x => String(x), true), T.n && T.scoped / T.n >= 0.8 ? 'db-good' : 'db-warn')}
+    ${dashKpi(medd + '%', 'Average MEDDPICC', '<span class="db-sub">Share of 28 questions answered yes</span>', medd >= 60 ? 'db-good' : medd >= 30 ? 'db-warn' : 'db-bad')}
+    ${dashKpi(`${eb} / ${T.n}`, 'Economic buyer confirmed', '<span class="db-sub">Needed before Alignment</span>', T.n && eb === T.n ? 'db-good' : 'db-bad')}
+  </div>`;
+  const maxN = Math.max(1, ...DASH_STAGES.map(s => pipe.filter(o => dealOf(o.a).stage === s).length));
+  const funnel = DASH_STAGES.map(s => { const ds = pipe.filter(o => dealOf(o.a).stage === s), v = ds.reduce((t, o) => t + oppARR(o.a), 0);
+    return dashBar(stageName(s), Math.round(DASH_PROB[s] * 100) + '%', ds.length / maxN * 100, ds.length ? `${ds.length} deal${ds.length === 1 ? '' : 's'}` : '', v ? dashMoney(v) : ''); }).join('');
+  const fcCol = { Commit: '#1D9E75', Upside: '#185fa5', Pipeline: '#EF9F27', Omit: '#888780' };
+  const fcMax = Math.max(1, ...FC_CATS.map(c => pipe.filter(o => forecastStatus(o.a).cat === c).reduce((t, o) => t + oppARR(o.a), 0)));
+  const fc = FC_CATS.map(c => { const ds = pipe.filter(o => forecastStatus(o.a).cat === c), v = ds.reduce((t, o) => t + oppARR(o.a), 0);
+    return dashBar(c, `${ds.length} deal${ds.length === 1 ? '' : 's'}`, v / fcMax * 100, v ? dashMoney(v) : '', v ? dashMoney(ds.reduce((t, o) => t + oppARR(o.a) * (DASH_PROB[dealOf(o.a).stage] || 0), 0)) + ' wtd' : '', fcCol[c]); }).join('');
+  const hist = (dashSnaps || []).slice(-8).map(s => ({ week: s.week, ...dashTotals(s.data.deals || []) }));
+  const thisWeek = dashWeekKey();
+  if (!hist.length || hist[hist.length - 1].week !== thisWeek) hist.push({ week: thisWeek, ...T });
+  const hMax = Math.max(1, ...hist.map(h => h.arr));
+  const trend = hist.map(h => dashBar(new Date(h.week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), `${h.n} deals`, h.arr / hMax * 100, dashMoney(h.arr), dashMoney(h.w) + ' wtd', '#1D9E75')).join('')
+    + (hist.length < 2 ? '<p class="db-sub" style="margin:8px 0 0">The trend adds a bar each week from here on.</p>' : '');
+  const scoped = pipe.filter(o => oppARR(o.a) > 0).sort((x, y) => oppARR(y.a) - oppARR(x.a));
+  const table = scoped.length ? `<div class="db-scroll"><table class="db-table"><thead><tr><th>Deal</th><th>Stage</th><th>Forecast</th><th>ARR</th><th>MEDDPICC</th><th>Economic buyer</th></tr></thead><tbody>
+    ${scoped.map(({ a, i }) => { const m = dashMedd(a), f = forecastStatus(a).cat;
+      return `<tr><td><button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button></td><td>${esc(stageName(dealOf(a).stage))}</td>
+      <td><span class="forecast-badge ${forecastBadgeClass(f)}">${esc(f)}</span></td><td>${dashMoney(oppARR(a))}</td>
+      <td><span class="db-meter"><i style="width:${Math.max(m, 2)}%;background:${m >= 60 ? '#1D9E75' : m >= 30 ? '#EF9F27' : '#a32d2d'}"></i></span> ${m}%</td>
+      <td class="${dashEB(a) ? 'db-good' : 'db-bad'}">${dashEB(a) ? 'Confirmed' : 'Not yet'}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '<p class="db-sub">No deals have ARR yet. Price a deal on its Snapshot to see it here.</p>';
+  return `${head}${kpis}
+  <div class="db-grid">
+    <section class="db-panel"><h3>Stage funnel</h3>${funnel}</section>
+    <section class="db-panel"><h3>Forecast categories</h3>${fc}</section>
+    <section class="db-panel"><h3>Pipeline by week</h3>${trend}</section>
+  </div>
+  <section class="db-panel"><h3>Value against qualification</h3><p class="db-sub" style="margin:0 0 8px">Scoped deals, largest first. Names open the deal.</p>${table}</section>`;
+}
+
+function dashWeekTab(pipe, all, base, baseRows, T, B, baseLabel) {
+  const since = base ? new Date(base.week + 'T12:00:00').getTime() + 7 * DAY_MS : Date.now() - 7 * DAY_MS;
+  const sinceLabel = base ? baseLabel : 'in the last 7 days';
+  const byId = new Map((baseRows || []).map(r => [r.id, r]));
+  const link = (i, name) => `<button class="link-btn" onclick="openOpp(${i})">${esc(name)}</button>`;
+  const added = [], moves = [], slips = [], closedNow = [], value = [], qual = [];
+  all.forEach(({ a, i }) => {
+    const dl = dealOf(a), prev = byId.get(a.id);
+    const created = dashCreated(a);
+    if (base ? (!prev && isOpenDeal(a) && (!created || created >= new Date(base.week + 'T12:00:00').getTime())) : created >= since)
+      added.push(`${link(i, a.name)} <span class="db-sub">${esc(stageName(dl.stage) || 'No stage')}, ${oppARR(a) ? dashMoney(oppARR(a)) : 'not scoped'}</span>`);
+    (dl.history || []).filter(h => h.at >= since).forEach(h => {
+      if (h.type === 'slip') slips.push(`${link(i, a.name)} <span class="db-sub">${esc(h.from || '?')} to ${esc(h.to || '?')}</span>`);
+      else if (CLOSED_STAGES[h.to]) closedNow.push(`${link(i, a.name)} <span class="db-sub">${esc(stageName(h.to))}${dl.closedReason ? ': ' + esc(dl.closedReason) : ''}</span>`);
+      else if (h.to && h.from !== h.to && h.type !== 'default') moves.push(`${link(i, a.name)} <span class="db-sub">${esc(stageName(h.from) || 'New')} to ${esc(stageName(h.to))}</span>`);
+    });
+    if (prev && isOpenDeal(a)) {
+      if ((prev.arr || 0) !== oppARR(a)) value.push(`${link(i, a.name)} <span class="db-sub">${dashMoney(prev.arr || 0)} to ${dashMoney(oppARR(a))}</span>`);
+      if ((prev.medd || 0) !== dashMedd(a)) qual.push(`${link(i, a.name)} <span class="db-sub">MEDDPICC ${prev.medd || 0}% to ${dashMedd(a)}%</span>`);
+      if (!prev.eb && dashEB(a)) qual.push(`${link(i, a.name)} <span class="db-sub">economic buyer confirmed</span>`);
+    }
+  });
+  const list = (t, xs) => `<section class="db-panel"><h3>${t}</h3>${xs.length ? '<ul class="db-list">' + xs.map(x => `<li>${x}</li>`).join('') + '</ul>' : '<p class="db-sub" style="margin:0">None</p>'}</section>`;
+  const intro = base ? `<p class="db-lead">What changed ${esc(sinceLabel)}.</p>`
+    : `<p class="db-lead">Stage moves, slipped close dates and wins or losses from the last 7 days. Value and qualification changes appear once a past week's snapshot exists.</p>`;
+  return `${intro}<div class="db-kpis">
+    ${dashKpi(B ? (T.arr - B.arr >= 0 ? '+' : '−') + dashMoney(Math.abs(T.arr - B.arr)) : '—', 'Pipeline change', B ? `<span class="db-sub">${dashMoney(B.arr)} to ${dashMoney(T.arr)}</span>` : '<span class="db-sub">Needs a past week</span>')}
+    ${dashKpi(String(added.length), 'New deals', '')}
+    ${dashKpi(String(moves.length), 'Stage moves', '')}
+    ${dashKpi(String(slips.length), 'Close dates pushed', '', slips.length ? 'db-warn' : '')}
+    ${dashKpi(String(closedNow.length), 'Won, lost or deferred', '')}
+    ${dashKpi(String(qual.length), 'Qualification changes', '')}
+  </div>
+  <div class="db-grid">${list('New deals', added)}${list('Stage moves', moves)}${list('Won, lost or deferred', closedNow)}${list('Close dates pushed', slips)}${list('ARR changes', value)}${list('Qualification', qual)}</div>`;
+}
+
+function dashRiskTab(pipe) {
+  const rows = pipe.map(o => ({ ...o, t: dashLastTouch(o.a) })).map(o => ({ ...o, d: dashDays(o.t) }));
+  const touched = rows.filter(o => o.d !== null).sort((x, y) => y.d - x.d), none = rows.filter(o => o.d === null);
+  const max = Math.max(14, ...touched.map(o => o.d));
+  const bars = touched.map(o => dashBar(`<button class="link-btn" onclick="openOpp(${o.i})">${esc(o.a.name)}</button>`, '', o.d / max * 100, o.d + 'd',
+    new Date(o.t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), o.d >= 30 ? '#a32d2d' : o.d >= 14 ? '#EF9F27' : '#185fa5')).join('')
+    + (none.length ? `<p style="margin:10px 0 0"><b class="db-bad">${none.length} with no touch logged:</b> <span class="db-sub">${none.map(o => esc(o.a.name)).join(', ')}</span></p>` : '');
+  const risks = [];
+  pipe.forEach(({ a, i }) => {
+    const c = parseLooseDate(a.data.snapshot.renewalQ), st = dealOf(a).stage;
+    if (!c) return;
+    const days = Math.round((c - Date.now()) / DAY_MS);
+    if (days < 0) risks.push(`<button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button> <span class="db-sub">close date passed ${-days} days ago</span>`);
+    else if (days <= 30 && DASH_PROB[st] < 0.5) risks.push(`<button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button> <span class="db-sub">closes in ${days} days while in ${esc(stageName(st))}</span>`);
+  });
+  const pct = f => pipe.length ? Math.round(pipe.filter(f).length / pipe.length * 100) : 0;
+  const H = [
+    ['ARR scoped', o => oppARR(o.a) > 0, 'Without it there is no pipeline value or coverage.'],
+    ['Close date set', o => !!parseLooseDate(o.a.data.snapshot.renewalQ), 'Drives the quarterly forecast.'],
+    ['Next touch logged', o => !!(o.a.data.map && (o.a.data.map.nextTouch || '').trim()), 'The clearest sign a deal is being worked.'],
+    ['Updated in the last 14 days', o => dashDays(o.a.updatedAt) !== null && dashDays(o.a.updatedAt) <= 14, 'Stale plans hide stale deals.'],
+    ['Linked to a HubSpot deal', o => !!(o.a.data.snapshot && o.a.data.snapshot.hubspotId), 'Keeps Playbk and HubSpot in step.'],
+    ['Economic buyer confirmed', o => dashEB(o.a), 'Needed before Alignment.']
+  ];
+  const hyg = H.map(([n, f, why]) => { const p = pct(f), c = p >= 80 ? '#1D9E75' : p >= 40 ? '#EF9F27' : '#a32d2d';
+    return `<div class="db-hy"><div class="db-hy-top"><span>${n}</span><b style="color:${c}">${p}%</b></div><div class="db-meter wide"><i style="width:${Math.max(p, 2)}%;background:${c}"></i></div><div class="db-sub">${why}</div></div>`; }).join('');
+  return `<div class="db-grid two">
+    <section class="db-panel"><h3>Days since last touch</h3><p class="db-sub" style="margin:0 0 8px">Latest logged call or HubSpot contact. Amber at 14 days, red at 30.</p>${bars || '<p class="db-sub">No open deals.</p>'}</section>
+    <section class="db-panel"><h3>Close date risk</h3>${risks.length ? '<ul class="db-list">' + risks.map(x => `<li>${x}</li>`).join('') + '</ul>' : '<p class="db-sub" style="margin:0">No close dates at risk.</p>'}
+    <h3 style="margin-top:18px">Data hygiene</h3><p class="db-sub" style="margin:0 0 8px">Green at 80% or more, amber 40 to 79%, red under 40%.</p>${hyg}</section>
+  </div>`;
+}
+
+function dashClosedTab(closed) {
+  const won = closed.filter(o => dealOf(o.a).stage === 'won'), lost = closed.filter(o => dealOf(o.a).stage === 'lost'), def = closed.filter(o => dealOf(o.a).stage === 'deferred');
+  const decided = won.length + lost.length, wr = decided ? Math.round(won.length / decided * 100) : 0;
+  const wonArr = won.reduce((t, o) => t + oppARR(o.a), 0);
+  const reasons = {};
+  lost.forEach(o => { const r = dealOf(o.a).closedReason || 'Not recorded'; reasons[r] = (reasons[r] || 0) + 1; });
+  const rMax = Math.max(1, ...Object.values(reasons));
+  const reasonBars = Object.entries(reasons).sort((x, y) => y[1] - x[1]).map(([r, n]) => dashBar(esc(r), '', n / rMax * 100, String(n), '', '#a32d2d')).join('');
+  const due = def.filter(o => reviveLabel(o.a) === 'Revisit due');
+  const rows = closed.slice().sort((x, y) => (dealOf(y.a).closedAt || 0) - (dealOf(x.a).closedAt || 0)).map(({ a, i }) => { const dl = dealOf(a);
+    return `<tr><td><button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button></td><td><span class="forecast-badge ${forecastBadgeClass(stageName(dl.stage))}">${esc(stageName(dl.stage))}</span></td>
+    <td>${oppARR(a) ? dashMoney(oppARR(a)) : ''}</td><td>${dl.closedAt ? new Date(dl.closedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</td>
+    <td>${esc(dl.closedReason || '')}${dl.revisitDate ? ` <span class="db-sub">· revisit ${esc(dl.revisitDate)}</span>` : ''}</td></tr>`; }).join('');
+  return `<div class="db-kpis">
+    ${dashKpi(String(won.length) + ' won', wonArr ? dashMoney(wonArr) + ' ARR' : 'Closed won', '', 'db-good')}
+    ${dashKpi(wr + '%', 'Win rate', `<span class="db-sub">${won.length} of ${decided} decided</span>`, wr >= 25 ? 'db-good' : 'db-bad')}
+    ${dashKpi(String(lost.length), 'Lost', '')}
+    ${dashKpi(String(def.length), 'Deferred', due.length ? `<span class="db-warn">${due.length} due for a revisit</span>` : '')}
+  </div>
+  <div class="db-grid two">
+    <section class="db-panel"><h3>Why we lose</h3>${reasonBars || '<p class="db-sub" style="margin:0">No lost deals yet.</p>'}</section>
+    <section class="db-panel"><h3>Closed deals</h3>${rows ? `<div class="db-scroll"><table class="db-table"><thead><tr><th>Deal</th><th>Outcome</th><th>ARR</th><th>Closed</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="db-sub" style="margin:0">None yet.</p>'}</section>
+  </div>`;
+}
+
 
 function openOpp(idx) {
   showDashboard = false;

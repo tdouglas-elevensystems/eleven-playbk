@@ -83,7 +83,37 @@ drop trigger if exists opps_history on public.opps;
 create trigger opps_history after update or delete on public.opps
   for each row execute function public.opps_keep_history();
 
--- 4. Check: every table should say rls_on = true.
+-- 5. Weekly pipeline snapshots for the Dashboard (trend and week-over-week changes).
+-- One row per week (the Monday's date). Playbk keeps the current week's row up to date.
+create table if not exists public.pipeline_snapshots (
+  week        date primary key,
+  data        jsonb not null,
+  updated_at  timestamptz not null default now(),
+  updated_by  text
+);
+alter table public.pipeline_snapshots enable row level security;
+drop policy if exists snaps_select on public.pipeline_snapshots;
+drop policy if exists snaps_insert on public.pipeline_snapshots;
+drop policy if exists snaps_update on public.pipeline_snapshots;
+create policy snaps_select on public.pipeline_snapshots for select to authenticated using ((select public.is_playbk_member()));
+create policy snaps_insert on public.pipeline_snapshots for insert to authenticated with check ((select public.is_playbk_member()));
+create policy snaps_update on public.pipeline_snapshots for update to authenticated
+  using ((select public.is_playbk_member())) with check ((select public.is_playbk_member()));
+revoke all on public.pipeline_snapshots from anon, public;
+grant select, insert, update on public.pipeline_snapshots to authenticated;
+
+create or replace function public.snaps_stamp() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.updated_at := now();
+  new.updated_by := coalesce(auth.jwt() ->> 'email', new.updated_by);
+  return new;
+end $$;
+drop trigger if exists snaps_stamp on public.pipeline_snapshots;
+create trigger snaps_stamp before insert or update on public.pipeline_snapshots
+  for each row execute function public.snaps_stamp();
+
+-- 6. Check: every table should say rls_on = true.
 select relname as table_name, relrowsecurity as rls_on
 from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'
 order by relname;
