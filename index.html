@@ -782,6 +782,14 @@ select.field-input{cursor:pointer}
 .db-meter{display:inline-block;width:90px;height:6px;border-radius:3px;background:var(--bg-tertiary);vertical-align:middle;overflow:hidden}
 .db-meter.wide{display:block;width:100%;margin:5px 0 4px}.db-meter i{display:block;height:100%;border-radius:3px}
 .db-list{margin:0;padding-left:18px;font-size:12.5px;line-height:1.7}
+.db-acc>summary{list-style:none;cursor:pointer}.db-acc>summary::-webkit-details-marker{display:none}
+.db-acc>summary .db-hy-top>span:first-child::before{content:'▸';display:inline-block;width:14px;color:var(--text-tertiary);transition:transform .15s}
+.db-acc[open]>summary .db-hy-top>span:first-child::before{transform:rotate(90deg)}.db-acc[data-ok]>summary .db-hy-top>span:first-child::before{visibility:hidden}
+.db-count{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:10px;background:var(--bg-warning);color:var(--text-warning);margin-left:4px}
+.db-fix{list-style:none;margin:6px 0 4px 14px;padding:0}.db-fix li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 0;border-top:0.5px solid var(--border-light);font-size:12.5px}
+.db-fix .link-btn{margin:0}.db-fix-btn{margin-left:auto;font:inherit;font-size:12px;font-weight:600;color:#1175B6;background:none;border:0.5px solid #1175B6;border-radius:5px;padding:3px 9px;cursor:pointer}
+.db-fix-btn:hover{background:#1175B6;color:#fff}
+.fix-flash{outline:2px solid #EE9D4E;outline-offset:3px;border-radius:6px;transition:outline-color .6s}
 .db-hy{padding:6px 0}.db-hy-top{display:flex;justify-content:space-between;font-size:12.5px}
 @media(max-width:600px){.db-bar{grid-template-columns:90px minmax(0,1fr) 56px;gap:6px}}
 .pipe-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.25fr);gap:8px;margin-bottom:14px}
@@ -4122,24 +4130,45 @@ function dashRiskTab(pipe) {
     else if (days <= 30 && DASH_PROB[st] < 0.5) risks.push(`<button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button> <span class="db-sub">closes in ${days} days while in ${esc(stageName(st))}</span>`);
   });
   const pct = f => pipe.length ? Math.round(pipe.filter(f).length / pipe.length * 100) : 0;
+  // Each check: [label, passes, why, where to fix it, fix label, detail for a failing deal]
   const H = [
-    ['ARR scoped', o => oppARR(o.a) > 0, 'Without it there is no pipeline value or coverage.'],
-    ['Close date set', o => !!parseLooseDate(o.a.data.snapshot.renewalQ), 'Drives the quarterly forecast.'],
-    ['Next touch logged', o => !!(o.a.data.map && (o.a.data.map.nextTouch || '').trim()), 'The clearest sign a deal is being worked.'],
-    ['Updated in the last 14 days', o => dashDays(o.a.updatedAt) !== null && dashDays(o.a.updatedAt) <= 14, 'Stale plans hide stale deals.'],
-    ['Linked to a HubSpot deal', o => !!(o.a.data.snapshot && o.a.data.snapshot.hubspotId), 'Keeps Playbk and HubSpot in step.'],
-    ['Economic buyer confirmed', o => dashEB(o.a), 'Needed before Alignment.']
+    ['ARR scoped', o => oppARR(o.a) > 0, 'Without it there is no pipeline value or coverage.', 'pricing', 'Price it', () => 'no modules priced'],
+    ['Close date set', o => !!parseLooseDate(o.a.data.snapshot.renewalQ), 'Drives the quarterly forecast.', 'close', 'Set close date', () => 'no close date'],
+    ['Next touch logged', o => !!(o.a.data.map && (o.a.data.map.nextTouch || '').trim()), 'The clearest sign a deal is being worked.', 'next', 'Log next touch', () => 'nothing scheduled'],
+    ['Updated in the last 14 days', o => dashDays(o.a.updatedAt) !== null && dashDays(o.a.updatedAt) <= 14, 'Stale plans hide stale deals.', 'snapshot', 'Review plan', o => { const n = dashDays(o.a.updatedAt); return n === null ? 'never updated' : `last updated ${n} days ago`; }],
+    ['Linked to a HubSpot deal', o => !!(o.a.data.snapshot && o.a.data.snapshot.hubspotId), 'Keeps Playbk and HubSpot in step.', 'hubspot', 'Add HubSpot ID', () => 'no HubSpot deal ID'],
+    ['Economic buyer confirmed', o => dashEB(o.a), 'Needed before Alignment.', 'medd-economic_buyer', 'Qualify EB', o => { const s = meddSections(o.a.data).find(x => x.id === 'economic_buyer'); return s ? `${s.yes} of ${s.total} confirmed` : ''; }]
   ];
-  const hyg = H.map(([n, f, why]) => { const p = pct(f), c = p >= 80 ? '#1D9E75' : p >= 40 ? '#EF9F27' : '#a32d2d';
-    return `<div class="db-hy"><div class="db-hy-top"><span>${n}</span><b style="color:${c}">${p}%</b></div><div class="db-meter wide"><i style="width:${Math.max(p, 2)}%;background:${c}"></i></div><div class="db-sub">${why}</div></div>`; }).join('');
+  const byStage = (x, y) => (DASH_PROB[dealOf(y.a).stage] || 0) - (DASH_PROB[dealOf(x.a).stage] || 0) || oppARR(y.a) - oppARR(x.a);
+  const fixList = (fails, target, label, detail) => fails.length
+    ? `<ul class="db-fix">${fails.slice().sort(byStage).map(o => `<li><button class="link-btn" onclick="openOpp(${o.i})">${esc(o.a.name)}</button>
+        <span class="db-sub">${esc(stageName(dealOf(o.a).stage) || '')}${detail(o) ? ' · ' + esc(detail(o)) : ''}</span>
+        <button class="db-fix-btn" onclick="goFix(${o.i},'${target}')">${esc(label)} →</button></li>`).join('')}</ul>`
+    : '<p class="db-sub" style="margin:6px 0 0">Every open deal passes.</p>';
+  const hyg = H.map(([n, f, why, target, label, detail]) => { const p = pct(f), c = p >= 80 ? '#1D9E75' : p >= 40 ? '#EF9F27' : '#a32d2d';
+    const fails = pipe.filter(o => !f(o));
+    return `<details class="db-hy db-acc"${fails.length ? '' : ' data-ok'}><summary><div class="db-hy-top"><span>${n}${fails.length ? ` <span class="db-count">${fails.length} to fix</span>` : ''}</span><b style="color:${c}">${p}%</b></div><div class="db-meter wide"><i style="width:${Math.max(p, 2)}%;background:${c}"></i></div><div class="db-sub">${why}</div></summary>
+      ${fixList(fails, target, label, detail)}</details>`; }).join('');
+  // Qualification gaps: a section counts as covered when at least half its questions are confirmed
+  const covered = s => s.yes >= Math.ceil(s.total / 2);
+  const meddGaps = MEDD.map(sec => {
+    const fails = pipe.filter(o => { const s = meddSections(o.a.data).find(x => x.id === sec.id); return !s || !covered(s); });
+    const p = pipe.length ? Math.round((pipe.length - fails.length) / pipe.length * 100) : 0;
+    return { sec, fails, p };
+  }).sort((x, y) => x.p - y.p);
+  const meddHTML = `<section class="db-panel" style="margin-top:12px"><h3>Qualification gaps</h3>
+    <p class="db-sub" style="margin:0 0 8px">Share of open deals with at least half of each MEDDPICC element confirmed, weakest first. Deals in later stages are listed first: a gap there costs the most.</p>
+    <div class="db-grid two" style="gap:0 24px">${meddGaps.map(({ sec, fails, p }) => { const c = p >= 80 ? '#1D9E75' : p >= 40 ? '#EF9F27' : '#a32d2d';
+      return `<details class="db-hy db-acc"><summary><div class="db-hy-top"><span>${esc(sec.title)}${sec.blocker ? ' <span class="db-sub">(blocker)</span>' : ''}${fails.length ? ` <span class="db-count">${fails.length} to fix</span>` : ''}</span><b style="color:${c}">${p}%</b></div><div class="db-meter wide"><i style="width:${Math.max(p, 2)}%;background:${c}"></i></div></summary>
+        ${fixList(fails, 'medd-' + sec.id, 'Open ' + sec.title, o => { const s = meddSections(o.a.data).find(x => x.id === sec.id); return s ? `${s.yes} of ${s.total} confirmed` : ''; })}</details>`; }).join('')}</div></section>`;
   const over = pipe.filter(o => { const g = dealOf(o.a).gateOverride; return g && g.stage === dealOf(o.a).stage && gateGaps(o.a, g.stage).length; });
   const overHTML = over.length ? `<section class="db-panel" style="margin-bottom:12px"><h3>Moved past a stage gate</h3><ul class="db-list">${over.map(({ a, i }) => { const g = dealOf(a).gateOverride;
     return `<li><button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button> <span class="db-sub">in ${esc(stageName(g.stage))} with ${gateGaps(a, g.stage).map(x => esc(x.label)).join(', ')} still open. Reason: ${esc(g.note)}</span></li>`; }).join('')}</ul></section>` : '';
   return `${overHTML}<div class="db-grid two">
     <section class="db-panel"><h3>Days since last touch</h3><p class="db-sub" style="margin:0 0 8px">Latest logged call or HubSpot contact. Amber at 14 days, red at 30.</p>${bars || '<p class="db-sub">No open deals.</p>'}</section>
     <section class="db-panel"><h3>Close date risk</h3>${risks.length ? '<ul class="db-list">' + risks.map(x => `<li>${x}</li>`).join('') + '</ul>' : '<p class="db-sub" style="margin:0">No close dates at risk.</p>'}
-    <h3 style="margin-top:18px">Data hygiene</h3><p class="db-sub" style="margin:0 0 8px">Green at 80% or more, amber 40 to 79%, red under 40%.</p>${hyg}</section>
-  </div>`;
+    <h3 style="margin-top:18px">Data hygiene</h3><p class="db-sub" style="margin:0 0 8px">Green at 80% or more, amber 40 to 79%, red under 40%. Open a line to see the deals and jump to the fix.</p>${hyg}</section>
+  </div>${meddHTML}`;
 }
 
 function dashClosedTab(closed) {
@@ -4310,7 +4339,7 @@ function buildMeddSection(s) {
     body += `<div class="medd-notes"><textarea rows="2" placeholder="Evidence for ${s.title.toLowerCase()}: what did the buyer say or do that proves it?" onchange="setMeddNote('${s.id}',this.value)">${esc(notes[s.id] || '')}</textarea></div>`;
     body += '</div>';
   }
-  return `<div class="medd-section">
+  return `<div class="medd-section" id="medd-${s.id}">
   <div class="medd-section-header" onclick="toggleMedd('${s.id}')">
     <div class="medd-left">
       <div class="medd-icon"><svg viewBox="0 0 24 24">${s.icon}</svg></div>
@@ -4477,7 +4506,7 @@ ${(() => {
     <span style="color:${opts.bold ? 'var(--text-primary)' : 'var(--text-secondary)'};font-size:13px">${lbl}</span>
     <span style="color:${opts.neg ? 'var(--scarlet,#cc2200)' : 'var(--text-primary)'};font-weight:${opts.bold ? '700' : '600'}">${opts.neg && val > 0 ? '–' : ''}${val ? '$' + val.toLocaleString() : '—'}</span>
   </div>`;
-  return `<div class="field-full" style="margin-top:8px">
+  return `<div class="field-full" id="pricingBlock" style="margin-top:8px">
   <div class="field-label" style="margin-bottom:4px">Pricing <span class="fmt-hint">${modulesSummary(s) ? esc(modulesSummary(s).split(' — ')[0]) : 'enter counts or pick tiers above'}</span></div>
   <div class="field-input" style="background:var(--bg-tertiary);cursor:default;height:auto;padding:8px 12px">
     ${row('List subscription (annual)', b.gross)}
@@ -6666,6 +6695,24 @@ function missedCount(a) {
   let n = 0;
   ((a && a.data && a.data.calls) || []).forEach(c => (c.findings || []).forEach(f => { if ((f.missed && !f.status) || f.legacyUnresolved) n++; }));
   return n;
+}
+// Jump from the Dashboard straight to the field or section that needs work
+function goFix(i, target) {
+  openOpp(i);
+  const a = opps[i];
+  const slide = target.startsWith('medd-') ? 'meddpicc' : target === 'next' ? 'map' : 'snapshot';
+  a.currentSlide = SLIDES.findIndex(x => x.id === slide);
+  if (target.startsWith('medd-')) { if (!a.openMedd || !a.openMedd.add) a.openMedd = new Set(a.openMedd || []); a.openMedd.add(target.slice(5)); }
+  render();
+  const sel = { pricing: '#pricingBlock', close: '[data-f="snapshot.renewalQ"]', next: '[data-f="map.nextTouch"]', hubspot: 'input[aria-label="HubSpot deal ID"]' }[target] || (target.startsWith('medd-') ? '#' + target : null);
+  setTimeout(() => {
+    const el = sel && document.querySelector(sel);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const box = el.closest('.medd-section, .field-full, div') || el;
+    box.classList.add('fix-flash'); setTimeout(() => box.classList.remove('fix-flash'), 2200);
+    if (/^(INPUT|TEXTAREA)$/.test(el.tagName) && target !== 'close') el.focus({ preventScroll: true });
+  }, 120);
 }
 function openOppComms(i) { openOpp(i); opps[i].currentSlide = SLIDES.findIndex(x => x.id === 'calls'); render(); }
 function commsRepairBanner() {
