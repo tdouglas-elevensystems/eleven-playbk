@@ -734,6 +734,10 @@ select.field-input{cursor:pointer}
 .hs-act:hover,.hs-act:focus-visible{border-color:var(--text-info);background:var(--bg-info)}
 .hs-act-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.hs-act-text{color:var(--text-secondary);font-size:12px;line-height:1.45}
 .buyer-share{margin-bottom:6px}.buyer-link-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.buyer-link-row .field-input{flex:1 1 320px;min-width:0;font-size:12.5px}
+.date-wrap{position:relative}.date-wrap .field-input{padding-right:38px}
+.date-btn{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:30px;height:30px;border:0;background:none;border-radius:6px;color:var(--text-secondary);cursor:pointer;display:flex;align-items:center;justify-content:center}
+.date-btn:hover{background:var(--bg-tertiary);color:#1175B6}
+.date-native{position:absolute;right:4px;bottom:0;width:30px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
 .new-find,.nav-new{display:inline-block;font-size:10.5px;font-weight:600;line-height:1;padding:3px 7px;border-radius:10px;background:var(--bg-info);color:var(--text-info);vertical-align:middle}
 .nav-new{margin-left:6px;background:rgba(133,183,235,0.18);color:#85b7eb}
 .auto-tag{background:var(--bg-info);color:var(--text-info)}.call-toggle.accept-all{color:var(--text-success);font-weight:600}
@@ -1130,6 +1134,7 @@ function attachFormatters() {
   const callDateEl = document.getElementById('callDate');
   if (callDateEl) callDateEl.addEventListener('blur', () => { callDateEl.value = normalizeCommsDate(callDateEl.value); });
   trackCloseSlip(document.querySelector('[data-f="snapshot.renewalQ"]'));
+  wireDatePicker('snapshot.renewalQ');
   // Objective target dates — keep as quarter format
   ['accountpov.obj1date', 'accountpov.obj2date', 'accountpov.obj3date'].forEach(path => {
     attachFormatter(document.querySelector(`[data-f="${path}"]`), 'quarter');
@@ -3166,6 +3171,30 @@ function setForecastCall(cat) {
 }
 
 /* ── Close date slips ── */
+// ── Calendar pop-up for date fields (stored as mm/dd/yy; typing still works) ──
+function wireDatePicker(path) {
+  const txt = document.querySelector(`[data-f="${path}"]`);
+  const nat = document.querySelector(`.date-native[data-for="${path}"]`);
+  if (!txt || !nat) return;
+  txt.addEventListener('click', () => { if (!txt.value.trim()) openDatePicker(path); });
+  nat.addEventListener('change', () => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(nat.value);
+    if (!m) return;
+    txt.dataset.prev = txt.value;
+    txt.value = `${m[2]}/${m[3]}/${m[1].slice(2)}`;
+    txt.dispatchEvent(new Event('input', { bubbles: true }));
+    txt.dispatchEvent(new Event('blur'));
+  });
+}
+function openDatePicker(path) {
+  const txt = document.querySelector(`[data-f="${path}"]`);
+  const nat = document.querySelector(`.date-native[data-for="${path}"]`);
+  if (!txt || !nat) return;
+  const t = parseLooseDate(txt.value);
+  const dt = t ? new Date(t) : new Date();
+  nat.value = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  try { nat.showPicker(); } catch (e) { nat.focus(); nat.click(); }
+}
 function trackCloseSlip(el) {
   if (!el) return;
   el.addEventListener('focus', () => { el.dataset.prev = el.value; });
@@ -4371,7 +4400,11 @@ ${buildStagePanel()}
   </div>
   <div>
     <div class="field-label">Opportunity close date</div>
-    <input class="field-input" data-f="snapshot.renewalQ" placeholder="09/30/25" value="${esc(s.renewalQ)}">
+    <div class="date-wrap">
+      <input class="field-input" data-f="snapshot.renewalQ" placeholder="Pick a date" value="${esc(s.renewalQ)}" autocomplete="off">
+      <button type="button" class="date-btn" title="Pick from calendar" aria-label="Pick close date from calendar" onclick="openDatePicker('snapshot.renewalQ')"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></button>
+      <input type="date" class="date-native" tabindex="-1" aria-hidden="true" data-for="snapshot.renewalQ">
+    </div>
     <div class="slip-note" id="slipNote">${slipNoteText(opp())}</div>
   </div>
 </div>
