@@ -750,6 +750,8 @@ select.field-input{cursor:pointer}
 .quote-meta{font-size:12.5px;color:var(--text-secondary)}.quote-meta b{color:var(--text-primary)}
 .fm-l{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-secondary);margin-bottom:10px}
 .fm-check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-secondary);margin-bottom:10px;cursor:pointer}
+.conn-list{display:flex;flex-direction:column;gap:10px;min-width:min(440px,80vw)}.conn-row{display:flex;gap:10px;align-items:flex-start;font-size:13px}
+.conn-dot{width:9px;height:9px;border-radius:50%;margin-top:5px;flex-shrink:0;background:#ACACAC}.conn-dot.ok{background:#00B300}.conn-dot.bad{background:#FF3B30}.conn-dot.warn{background:#EE9D4E}
 .new-find,.nav-new{display:inline-block;font-size:10.5px;font-weight:600;line-height:1;padding:3px 7px;border-radius:10px;background:var(--bg-info);color:var(--text-info);vertical-align:middle}
 .nav-new{margin-left:6px;background:rgba(133,183,235,0.18);color:#85b7eb}
 .auto-tag{background:var(--bg-info);color:var(--text-info)}.call-toggle.accept-all{color:var(--text-success);font-weight:600}
@@ -1622,6 +1624,34 @@ async function pushToHubspot(a, fields) {
     cloudChip(`Updated in HubSpot: ${[fields.stage ? stageName(fields.stage) : '', fields.close ? 'close date ' + hsDate(fields.close) : ''].filter(Boolean).join(', ')}`);
     saveState();
     if (a === opp() && !showPipeline && !showDashboard && !isTyping()) renderCurrentSlide();
+  } catch (e) { cloudChip('Not updated in HubSpot: ' + (e.message || 'error'), true); }
+}
+// ARR and qualification follow the same rule: changed in Playbk, sent to HubSpot a few seconds later.
+// Only fields whose value differs from what was last sent go across. Unscoped deals never blank HubSpot's amount.
+const HS_SEGMENT = { 'Single-family office': 'sfo', 'Multi-family office': 'mfo', 'Institutional WM': 'institutional_wealth', 'Private bank': 'institutional_wealth' };
+const _hsSyncTimers = {};
+function hsSyncPayload(a) {
+  const sn = a.data.snapshot || {}, m = meddYesFor(a.data);
+  const p = { meddpicc_score: m.total ? Math.round(m.yes / m.total * 100) : 0, economic_buyer_confirmed: dashEB(a) };
+  const seg = HS_SEGMENT[sn.firmType]; if (seg) p.segment = seg;
+  const arr = oppARR(a); if (arr > 0) p.amount = arr;
+  return p;
+}
+function scheduleHsSync(a) {
+  if (!a || !a.data || !a.data.snapshot || !a.data.snapshot.hubspotId || !sb || !cloudUser || !cloudReady) return;
+  if (_hsSyncTimers[a.id]) return;   // already queued: send 4 seconds after the first change, not the last
+  _hsSyncTimers[a.id] = setTimeout(() => { delete _hsSyncTimers[a.id]; runHsSync(a); }, 4000);
+}
+async function runHsSync(a) {
+  const want = hsSyncPayload(a), sent = a.data.hsPushed || {}, diff = {};
+  Object.keys(want).forEach(k => { if (want[k] !== sent[k]) diff[k] = want[k]; });
+  if (!Object.keys(diff).length) return;
+  if ('meddpicc_score' in diff || 'economic_buyer_confirmed' in diff) diff.meddpicc_last_reviewed = isoDate(Date.now());
+  try {
+    await hsCall({ action: 'update', id: a.data.snapshot.hubspotId, ...diff });
+    a.data.hsPushed = { ...sent, ...want, at: Date.now() };
+    if (a.data.snapshot.hubspot && diff.amount) a.data.snapshot.hubspot.amount = diff.amount;
+    saveState();
   } catch (e) { cloudChip('Not updated in HubSpot: ' + (e.message || 'error'), true); }
 }
 function closeIso(str) { const t = parseLooseDate(str); return t ? isoDate(t) : ''; }
@@ -7352,6 +7382,7 @@ function showTalkStatus(fieldPath, msg) {
 const STATE_KEY = 'eleven_opp_state';
 
 function saveState() {
+  try { if (typeof scheduleHsSync === 'function' && opps[currentOpp]) scheduleHsSync(opps[currentOpp]); } catch (e) {}
   try {
     // Sets can't be JSON serialised — convert openMedd to array
     const serialisable = opps.map(o => ({
@@ -7684,9 +7715,20 @@ function renderAccountFoot(text) {
     let f = host.querySelector(':scope > .acct-foot');
     if (!f) { f = document.createElement('div'); f.className = 'acct-foot'; host.appendChild(f); }
     f.innerHTML = cloudUser
-      ? `<div class="acct-email" title="${esc(cloudUser)}">${esc(cloudUser)}</div><div>${esc(text || '')}${text ? ' · ' : ''}<a href="#" onclick="cloudSignOut();return false">Sign out</a></div>`
+      ? `<div class="acct-email" title="${esc(cloudUser)}">${esc(cloudUser)}</div><div>${esc(text || '')}${text ? ' · ' : ''}<a href="#" onclick="openConnections();return false">Connections</a> · <a href="#" onclick="cloudSignOut();return false">Sign out</a></div>`
       : `<div>${esc(text || '')}</div>`;
   });
+}
+async function openConnections() {
+  showFormModal({ title: 'Connections', desc: 'Checking each service Playbk uses…', body: '<div id="connBody" class="conn-list"><p class="fmt-hint">Checking…</p></div>', confirmLabel: 'Done', noCancel: true, onConfirm: () => {} });
+  const put = html => { const el = document.getElementById('connBody'); if (el) el.innerHTML = html; };
+  try {
+    const r = await fetch('/api/health', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || 'Check failed');
+    const desc = document.querySelector('#formModal .form-modal-desc'); if (desc) desc.textContent = 'Each service Playbk uses, and whether it can do what it needs.';
+    put(j.checks.map(c => `<div class="conn-row"><span class="conn-dot ${c.ok === true ? 'ok' : c.ok === false ? 'bad' : 'warn'}"></span><div><b>${esc(c.name)}</b><div class="fmt-hint">${esc(c.detail)}</div></div></div>`).join(''));
+  } catch (e) { put(`<p class="fmt-hint">Could not run the check: ${esc(e.message || 'error')}</p>`); }
 }
 function cloudChip(text, isError) {
   renderAccountFoot(isError ? 'Not saved' : text);

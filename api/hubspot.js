@@ -5,7 +5,8 @@ import { requireMember } from './_auth.js';
 //   { action: 'list' }            -> open deals in the EFO Pipeline
 //   { action: 'deal', id: '123' } -> one deal with its contacts, company and owner
 //   { action: 'activity', id: '123' } -> the deal's notes, meetings and calls (e.g. Sybill summaries), newest first
-//   { action: 'update', id: '123', close: 'YYYY-MM-DD', stage: 'qualification' } -> writes close date and/or stage (nothing else)
+//   { action: 'update', id: '123', close, stage, amount, meddpicc_score, economic_buyer_confirmed, meddpicc_last_reviewed, segment }
+//      -> writes only these deal fields (never owner, contacts or anything else)
 //   { action: 'note', id: '123', kind, date, participants, summary, text } -> saves a note on the deal (manual comms added in Playbk)
 // This route never writes to HubSpot.
 
@@ -164,6 +165,7 @@ async function getActivity(id, token) {
 }
 
 const escH = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const SEGMENTS = new Set(['sfo', 'mfo', 'advisor_led_family', 'institutional_wealth', 'partner']);
 const TO_HS = Object.fromEntries(Object.entries(STAGE).map(([k, v]) => [v, k]));
 async function updateDeal(id, b, token) {
   const props = {};
@@ -175,6 +177,12 @@ async function updateDeal(id, b, token) {
     if (!TO_HS[b.stage]) { const e = new Error('Unknown stage'); e.status = 400; throw e; }
     props.dealstage = TO_HS[b.stage];
   }
+  // Qualification and value fields Playbk owns (same fields the weekly sync used to write)
+  if (b.amount != null) { const n = Number(b.amount); if (!(n > 0) || n > 1e9) { const e = new Error('Invalid amount'); e.status = 400; throw e; } props.amount = String(Math.round(n)); }
+  if (b.meddpicc_score != null) { const n = Math.round(Number(b.meddpicc_score)); if (!(n >= 0 && n <= 100)) { const e = new Error('Invalid score'); e.status = 400; throw e; } props.meddpicc_score = String(n); }
+  if (b.economic_buyer_confirmed != null) props.economic_buyer_confirmed = b.economic_buyer_confirmed ? 'true' : 'false';
+  if (b.meddpicc_last_reviewed != null) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.meddpicc_last_reviewed))) { const e = new Error('Invalid review date'); e.status = 400; throw e; } props.meddpicc_last_reviewed = b.meddpicc_last_reviewed; }
+  if (b.segment != null) { if (!SEGMENTS.has(b.segment)) { const e = new Error('Unknown segment'); e.status = 400; throw e; } props.segment = b.segment; }
   if (!Object.keys(props).length) { const e = new Error('Nothing to update'); e.status = 400; throw e; }
   const r = await hs(`/crm/v3/objects/deals/${id}`, token, { method: 'PATCH', body: JSON.stringify({ properties: props }) });
   const p = (r && r.properties) || {};
