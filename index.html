@@ -720,6 +720,11 @@ select.field-input{cursor:pointer}
 .days-in{font-size:10px;color:var(--text-tertiary);margin-top:3px}
 .stage-select{font-size:11.5px;font-family:var(--font);padding:3px 6px;border-radius:6px;border:0.5px solid var(--border-mid);background:var(--bg-primary);color:var(--text-primary);max-width:124px;cursor:pointer}
 .stage-select.unset{color:var(--text-warning);border-color:var(--border-warning)}
+.gate-gap-list{display:flex;flex-direction:column;gap:6px;margin:4px 0 12px}
+.gate-gap{display:flex;gap:8px;align-items:flex-start;font-size:13px}.gate-gap i{width:8px;height:8px;border-radius:50%;background:var(--text-danger);margin-top:5px;flex:none}
+.db-call{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;align-items:end;margin-bottom:10px}
+.db-call label{font-size:11.5px;color:var(--text-secondary);display:flex;flex-direction:column;gap:4px}
+.db-call input{font:inherit;font-size:14px;min-height:38px;padding:0 10px;border:0.5px solid var(--border-mid);border-radius:var(--radius-md);background:var(--bg-primary);color:var(--text-primary)}
 .db-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:0.5px solid var(--border-mid);margin:4px 0 16px}
 .db-tab{font:inherit;font-size:13px;min-height:40px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);cursor:pointer}
 .db-tab.on{color:var(--text-info);border-bottom-color:var(--text-info);font-weight:600}
@@ -2935,6 +2940,7 @@ const CLOSED_STAGES = {
   lost:     { name: 'Closed Lost', cls: 'fc-lost' },
   deferred: { name: 'Deferred',    cls: 'fc-deferred' }
 };
+const WON_REASONS   = ['Clear pain and a strong champion', 'Economic buyer engaged early', 'Referral or warm intro', 'Best fit for their data', 'Speed to value', 'Price or commercial terms', 'Other'];
 const LOST_REASONS  = ['No compelling event', 'Lost to competitor', 'Building in-house', 'No budget', 'Champion left or went dark', 'Not a fit', 'Other'];
 const DEFER_REASONS = ['Timing: revisit later', 'Budget cycle', 'Reorg or leadership change', 'Waiting on a dependency', 'Other'];
 const FOCUS_LABELS  = { account: 'Account profile', pain: 'Pain', metrics: 'Metrics', blockers: 'All blockers cleared' };
@@ -3093,15 +3099,45 @@ function setStage(id) {
   const dl = dealOf(opp());
   if (!id || dl.stage === id) return;
   if (CLOSED_STAGES[id]) { openCloseModal(currentOpp, id); return; }
-  applyStage(opp(), id);
-  render();
+  gatedStageMove(opp(), id);
 }
 function pipeSetStage(idx, id) {
   const a = opps[idx];
   if (!a || !id || dealOf(a).stage === id) return;
   if (CLOSED_STAGES[id]) { openCloseModal(idx, id); return; }
-  applyStage(a, id);
-  render();
+  gatedStageMove(a, id);
+}
+/* ── Stage gates: moving forward checks the work of every earlier stage ── */
+// The gate for a stage is the focus list of the stages before it (see STAGES).
+function gateGaps(a, targetId) {
+  const ti = stageIndex(targetId);
+  if (ti < 2) return [];
+  const seen = new Set(), out = [];
+  STAGES.slice(1, ti).forEach(s => s.focus.forEach(k => {
+    if (seen.has(k)) return; seen.add(k);
+    if (focusStatus(a.data, k) === 'low') out.push({ key: k, label: focusLabel(k), stage: s.name });
+  }));
+  return out;
+}
+function gatedStageMove(a, id) {
+  const from = stageIndex(dealOf(a).stage), to = stageIndex(id);
+  const gaps = to > from ? gateGaps(a, id) : [];
+  if (!gaps.length) { applyStage(a, id); delete dealOf(a).gateOverride; render(); return; }
+  const body = `<div class="gate-gap-list">${gaps.map(g => `<div class="gate-gap"><i></i><span><b>${esc(g.label)}</b> <span class="fmt-hint">not yet confirmed (${esc(g.stage)} work)</span></span></div>`).join('')}</div>
+<div class="field-label">Why move to ${esc(stageName(id))} anyway? <span class="fmt-hint">kept on the deal and shown on the Dashboard</span></div>
+<textarea class="field-input" id="fmGateNote" rows="3" placeholder="e.g. Principal joined the call and asked for a proposal"></textarea>`;
+  showFormModal({
+    title: `${a.name}: ${stageName(id)} gate not met`,
+    desc: `${gaps.length === 1 ? 'This item from earlier stages is' : 'These items from earlier stages are'} still open. Confirm them first, or move ahead with a reason.`,
+    body, confirmLabel: 'Move anyway',
+    onConfirm: () => {
+      const note = ((document.getElementById('fmGateNote') || {}).value || '').trim() || 'No reason given';
+      applyStage(a, id, { type: 'gate-override', note });
+      dealOf(a).gateOverride = { stage: id, items: gaps.map(g => g.label), note, at: Date.now() };
+      render();
+    },
+    onCancel: () => render()
+  });
 }
 function setForecastCall(cat) {
   if (!opp()) return;
@@ -3184,7 +3220,7 @@ function isoDate(ts) {
 function openCloseModal(idx, outcome) {
   const a = opps[idx];
   if (!a || !CLOSED_STAGES[outcome]) return;
-  const reasons = outcome === 'lost' ? LOST_REASONS : outcome === 'deferred' ? DEFER_REASONS : null;
+  const reasons = outcome === 'lost' ? LOST_REASONS : outcome === 'deferred' ? DEFER_REASONS : WON_REASONS;
   const body = `
 ${reasons ? `<div class="field-label">Reason</div>
 <select class="field-input" id="fmReason">${reasons.map(r => `<option>${esc(r)}</option>`).join('')}</select>` : ''}
@@ -3205,10 +3241,21 @@ ${outcome === 'deferred' ? `<div class="field-label">Revisit on</div>
       applyStage(a, outcome, { type: 'close', note: [reason, note].filter(Boolean).join(' · ') });
       const dl = dealOf(a);
       dl.closedReason = reason; dl.closedNote = note.trim(); dl.revisitDate = revisit; dl.closedAt = Date.now();
+      dl.closeMedd = meddAtClose(a.data);
       render();
     },
     onCancel: () => render()
   });
+}
+// Qualification frozen at close, so win/loss can be read against MEDDPICC
+function meddSections(data) {
+  const ma = (data && data.meddpicc && data.meddpicc.meddAnswers) || {};
+  return MEDD.map(s => { let y = 0; s.questions.forEach((_, i) => { if (ma[s.id + '_' + i] === 'yes') y++; }); return { id: s.id, title: s.title, yes: y, total: s.questions.length }; });
+}
+function meddAtClose(data) {
+  const secs = meddSections(data), y = secs.reduce((t, s) => t + s.yes, 0), t = secs.reduce((n, s) => n + s.total, 0);
+  return { pct: t ? Math.round(y / t * 100) : 0, weak: secs.filter(s => s.yes < Math.ceil(s.total / 2)).map(s => s.title),
+           eb: secs.some(s => s.id === 'economic_buyer' && s.yes === s.total), at: Date.now() };
 }
 function lastOpenStage(a) {
   const h = dealOf(a).history || [];
@@ -3776,7 +3823,9 @@ async function dashSaveSnap() {
   const sig = week + ':' + JSON.stringify(rows);
   if (sig === dashSnapSavedFor) return;
   dashSnapSavedFor = sig;
+  const prev = (dashSnaps || []).find(s => s.week === week);
   const data = { at: Date.now(), deals: rows };
+  if (prev && prev.data && prev.data.call) data.call = prev.data.call;
   try {
     const { error } = await sb.from('pipeline_snapshots').upsert({ week, data });
     if (error) throw error;
@@ -3799,6 +3848,44 @@ function dashBaseline() {
     return past.find(s => s.week >= cut) || past[past.length - 1];
   }
   return past[past.length - 1];
+}
+
+// ── Weekly forecast call ──
+async function dashSubmitCall() {
+  const val = id => ((document.getElementById(id) || {}).value || '').trim();
+  const commit = parseARR(val('dbCallCommit')), best = parseARR(val('dbCallBest')), note = val('dbCallNote');
+  if (!sb || !cloudUser || dashSnapNote) { showModal({ title: 'Sign in to save the call', desc: 'Forecast calls are kept in the shared database with the weekly snapshot, so the team sees the same history.', confirmLabel: 'OK', onConfirm: () => {} }); return; }
+  if (best && commit > best) { showModal({ title: 'Check the numbers', desc: 'Best case includes Commit, so it should be at least as large as Commit.', confirmLabel: 'OK', onConfirm: () => {} }); return; }
+  const week = dashWeekKey(), rows = opps.filter(a => a && a.data && isOpenDeal(a)).map(dashRow);
+  const data = { at: Date.now(), deals: rows, call: { commit, best: best || commit, note, by: cloudUser, at: Date.now() } };
+  try {
+    const { error } = await sb.from('pipeline_snapshots').upsert({ week, data });
+    if (error) throw error;
+    const i = dashSnaps.findIndex(s => s.week === week);
+    if (i >= 0) dashSnaps[i] = { week, data }; else dashSnaps.push({ week, data });
+    dashSnapSavedFor = week + ':' + JSON.stringify(rows);
+    renderCurrentSlide();
+  } catch (e) { showModal({ title: 'Call not saved', desc: (e && e.message) || 'The database refused the save. Try again.', confirmLabel: 'OK', onConfirm: () => {} }); }
+}
+function dashCallPanel(pipe) {
+  const week = dashWeekKey(), cur = (dashSnaps || []).find(s => s.week === week);
+  const call = cur && cur.data && cur.data.call;
+  const sumCat = cats => pipe.filter(o => cats.includes(forecastStatus(o.a).cat)).reduce((t, o) => t + oppARR(o.a), 0);
+  const sugCommit = sumCat(['Commit']), sugBest = sumCat(['Commit', 'Upside']);
+  const who = e => esc(String(e || '').split('@')[0].replace(/^./, c => c.toUpperCase()));
+  const past = (dashSnaps || []).filter(s => s.data && s.data.call).slice(-8).reverse();
+  const hist = past.length ? `<div class="db-scroll"><table class="db-table"><thead><tr><th>Week of</th><th>Commit</th><th>Best case</th><th>Scoped pipeline</th><th>Called by</th><th>Note</th></tr></thead><tbody>
+    ${past.map(s => { const c = s.data.call, t = dashTotals(s.data.deals || []);
+      return `<tr><td>${new Date(s.week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td><td>${dashMoney(c.commit)}</td><td>${dashMoney(c.best)}</td><td>${dashMoney(t.arr)}</td><td>${who(c.by)}</td><td>${esc(c.note || '')}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '<p class="db-sub" style="margin:0">No calls yet. The first one you save starts the history.</p>';
+  return `<section class="db-panel"><h3>This week's forecast call</h3>
+  <p class="db-sub" style="margin:0 0 10px">${call ? `Called ${dashMoney(call.commit)} Commit and ${dashMoney(call.best)} Best case on ${new Date(call.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} by ${who(call.by)}. Update it any time this week.` : 'What you would stand behind for this quarter. Best case includes Commit. Prefilled from the deals marked Commit and Upside.'}</p>
+  <div class="db-call">
+    <label>Commit<input id="dbCallCommit" inputmode="decimal" value="${esc(call ? fmtARR(call.commit).replace('—', '0') : (sugCommit ? fmtARR(sugCommit) : '0'))}"></label>
+    <label>Best case<input id="dbCallBest" inputmode="decimal" value="${esc(call ? fmtARR(call.best).replace('—', '0') : (sugBest ? fmtARR(sugBest) : '0'))}"></label>
+    <label style="grid-column:span 2">Note<input id="dbCallNote" placeholder="What would change the call" value="${esc(call ? call.note || '' : '')}"></label>
+    <button class="action-btn" style="min-height:38px" onclick="dashSubmitCall()">${call ? 'Update call' : 'Save call'}</button>
+  </div>${hist}</section>`;
 }
 
 // ── Page ──
@@ -3902,7 +3989,8 @@ function dashOverviewTab(pipe, tof, T, B, baseLabel) {
     <section class="db-panel"><h3>Forecast categories</h3>${fc}</section>
     <section class="db-panel"><h3>Pipeline by week</h3>${trend}</section>
   </div>
-  <section class="db-panel"><h3>Value against qualification</h3><p class="db-sub" style="margin:0 0 8px">Scoped deals, largest first. Names open the deal.</p>${table}</section>`;
+  <section class="db-panel"><h3>Value against qualification</h3><p class="db-sub" style="margin:0 0 8px">Scoped deals, largest first. Names open the deal.</p>${table}</section>
+  ${dashCallPanel(pipe)}`;
 }
 
 function dashWeekTab(pipe, all, base, baseRows, T, B, baseLabel) {
@@ -3967,7 +4055,10 @@ function dashRiskTab(pipe) {
   ];
   const hyg = H.map(([n, f, why]) => { const p = pct(f), c = p >= 80 ? '#1D9E75' : p >= 40 ? '#EF9F27' : '#a32d2d';
     return `<div class="db-hy"><div class="db-hy-top"><span>${n}</span><b style="color:${c}">${p}%</b></div><div class="db-meter wide"><i style="width:${Math.max(p, 2)}%;background:${c}"></i></div><div class="db-sub">${why}</div></div>`; }).join('');
-  return `<div class="db-grid two">
+  const over = pipe.filter(o => { const g = dealOf(o.a).gateOverride; return g && g.stage === dealOf(o.a).stage && gateGaps(o.a, g.stage).length; });
+  const overHTML = over.length ? `<section class="db-panel" style="margin-bottom:12px"><h3>Moved past a stage gate</h3><ul class="db-list">${over.map(({ a, i }) => { const g = dealOf(a).gateOverride;
+    return `<li><button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button> <span class="db-sub">in ${esc(stageName(g.stage))} with ${gateGaps(a, g.stage).map(x => esc(x.label)).join(', ')} still open. Reason: ${esc(g.note)}</span></li>`; }).join('')}</ul></section>` : '';
+  return `${overHTML}<div class="db-grid two">
     <section class="db-panel"><h3>Days since last touch</h3><p class="db-sub" style="margin:0 0 8px">Latest logged call or HubSpot contact. Amber at 14 days, red at 30.</p>${bars || '<p class="db-sub">No open deals.</p>'}</section>
     <section class="db-panel"><h3>Close date risk</h3>${risks.length ? '<ul class="db-list">' + risks.map(x => `<li>${x}</li>`).join('') + '</ul>' : '<p class="db-sub" style="margin:0">No close dates at risk.</p>'}
     <h3 style="margin-top:18px">Data hygiene</h3><p class="db-sub" style="margin:0 0 8px">Green at 80% or more, amber 40 to 79%, red under 40%.</p>${hyg}</section>
@@ -3983,6 +4074,17 @@ function dashClosedTab(closed) {
   const rMax = Math.max(1, ...Object.values(reasons));
   const reasonBars = Object.entries(reasons).sort((x, y) => y[1] - x[1]).map(([r, n]) => dashBar(esc(r), '', n / rMax * 100, String(n), '', '#a32d2d')).join('');
   const due = def.filter(o => reviveLabel(o.a) === 'Revisit due');
+  const atClose = o => dealOf(o.a).closeMedd || meddAtClose(o.a.data);
+  const estimated = won.concat(lost).filter(o => !dealOf(o.a).closeMedd).length;
+  const avg = xs => xs.length ? Math.round(xs.reduce((t, o) => t + atClose(o).pct, 0) / xs.length) : null;
+  const weak = {}; lost.forEach(o => atClose(o).weak.forEach(w => { weak[w] = (weak[w] || 0) + 1; }));
+  const wMax = Math.max(1, ...Object.values(weak));
+  const qualHTML = `<section class="db-panel"><h3>Qualification at close</h3>
+    <div class="db-kpis" style="margin-bottom:10px">${dashKpi(avg(won) === null ? '—' : avg(won) + '%', 'Average MEDDPICC, won', '', 'db-good')}${dashKpi(avg(lost) === null ? '—' : avg(lost) + '%', 'Average MEDDPICC, lost', '', 'db-bad')}</div>
+    <div class="db-sub" style="margin-bottom:6px">Weakest elements in lost deals (under half the questions confirmed)</div>
+    ${Object.entries(weak).sort((x, y) => y[1] - x[1]).map(([w, n]) => dashBar(esc(w), '', n / wMax * 100, `${n} of ${lost.length}`, '', '#a32d2d')).join('') || '<p class="db-sub" style="margin:0">No lost deals yet.</p>'}
+    ${estimated ? `<p class="db-sub" style="margin:8px 0 0">${estimated} deal${estimated === 1 ? '' : 's'} closed before this was tracked, so ${estimated === 1 ? 'its' : 'their'} current answers stand in.</p>` : ''}
+  </section>`;
   const rows = closed.slice().sort((x, y) => (dealOf(y.a).closedAt || 0) - (dealOf(x.a).closedAt || 0)).map(({ a, i }) => { const dl = dealOf(a);
     return `<tr><td><button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button></td><td><span class="forecast-badge ${forecastBadgeClass(stageName(dl.stage))}">${esc(stageName(dl.stage))}</span></td>
     <td>${oppARR(a) ? dashMoney(oppARR(a)) : ''}</td><td>${dl.closedAt ? new Date(dl.closedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</td>
@@ -3994,7 +4096,7 @@ function dashClosedTab(closed) {
     ${dashKpi(String(def.length), 'Deferred', due.length ? `<span class="db-warn">${due.length} due for a revisit</span>` : '')}
   </div>
   <div class="db-grid two">
-    <section class="db-panel"><h3>Why we lose</h3>${reasonBars || '<p class="db-sub" style="margin:0">No lost deals yet.</p>'}</section>
+    <div style="display:flex;flex-direction:column;gap:12px;min-width:0"><section class="db-panel"><h3>Why we lose</h3>${reasonBars || '<p class="db-sub" style="margin:0">No lost deals yet.</p>'}</section>${qualHTML}</div>
     <section class="db-panel"><h3>Closed deals</h3>${rows ? `<div class="db-scroll"><table class="db-table"><thead><tr><th>Deal</th><th>Outcome</th><th>ARR</th><th>Closed</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="db-sub" style="margin:0">None yet.</p>'}</section>
   </div>`;
 }
