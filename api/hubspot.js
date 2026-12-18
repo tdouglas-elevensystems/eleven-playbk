@@ -5,6 +5,7 @@ import { requireMember } from './_auth.js';
 //   { action: 'list' }            -> open deals in the EFO Pipeline
 //   { action: 'deal', id: '123' } -> one deal with its contacts, company and owner
 //   { action: 'activity', id: '123' } -> the deal's notes, meetings and calls (e.g. Sybill summaries), newest first
+//   { action: 'update', id: '123', close: 'YYYY-MM-DD', stage: 'qualification' } -> writes close date and/or stage (nothing else)
 //   { action: 'note', id: '123', kind, date, participants, summary, text } -> saves a note on the deal (manual comms added in Playbk)
 // This route never writes to HubSpot.
 
@@ -163,6 +164,22 @@ async function getActivity(id, token) {
 }
 
 const escH = v => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const TO_HS = Object.fromEntries(Object.entries(STAGE).map(([k, v]) => [v, k]));
+async function updateDeal(id, b, token) {
+  const props = {};
+  if (b.close != null) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.close))) { const e = new Error('Invalid close date'); e.status = 400; throw e; }
+    props.closedate = `${b.close}T20:00:00.000Z`;   // midday Pacific, so the date shows the same everywhere
+  }
+  if (b.stage != null) {
+    if (!TO_HS[b.stage]) { const e = new Error('Unknown stage'); e.status = 400; throw e; }
+    props.dealstage = TO_HS[b.stage];
+  }
+  if (!Object.keys(props).length) { const e = new Error('Nothing to update'); e.status = 400; throw e; }
+  const r = await hs(`/crm/v3/objects/deals/${id}`, token, { method: 'PATCH', body: JSON.stringify({ properties: props }) });
+  const p = (r && r.properties) || {};
+  return { stage: STAGE[p.dealstage] || p.dealstage || null, close: p.closedate ? String(p.closedate).slice(0, 10) : null };
+}
 async function addNote(id, b, token, who) {
   const kind = ['Call', 'Email', 'Proposal'].includes(b.kind) ? b.kind : 'Comms';
   const head = `<p><strong>${escH(kind)} logged from Playbk</strong>${b.date ? ' · ' + escH(b.date) : ''}${who ? ' · by ' + escH(who) : ''}</p>`;
@@ -195,6 +212,16 @@ export default async function handler(req, res) {
       const id = String(body.id || '').trim();
       if (!/^\d{3,20}$/.test(id)) return res.status(400).json({ error: { message: 'Invalid HubSpot deal ID' } });
       return res.status(200).json(await getActivity(id, token));
+    }
+    if (body.action === 'update') {
+      const id = String(body.id || '').trim();
+      if (!/^\d{3,20}$/.test(id)) return res.status(400).json({ error: { message: 'Invalid HubSpot deal ID' } });
+      try { return res.status(200).json(await updateDeal(id, body, token)); }
+      catch (e) {
+        if (e.status === 403) return res.status(403).json({ error: { message: 'the HubSpot key can read deals but not change them (add the deal write scope)' } });
+        if (e.status === 400) return res.status(400).json({ error: { message: e.message } });
+        throw e;
+      }
     }
     if (body.action === 'note') {
       const id = String(body.id || '').trim();

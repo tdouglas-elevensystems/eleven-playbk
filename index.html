@@ -1147,6 +1147,8 @@ function attachFormatters() {
   if (callDateEl) callDateEl.addEventListener('blur', () => { callDateEl.value = normalizeCommsDate(callDateEl.value); });
   trackCloseSlip(document.querySelector('[data-f="snapshot.renewalQ"]'));
   wireDatePicker('snapshot.renewalQ');
+  (el => { if (!el) return; el.dataset.hsPrev = closeIso(el.value); el.addEventListener('focus', () => { el.dataset.hsPrev = closeIso(el.value); });
+    el.addEventListener('blur', () => { const iso = closeIso(el.value); if (iso && iso !== (el.dataset.hsPrev || '')) { el.dataset.hsPrev = iso; pushToHubspot(opp(), { close: iso }); } }); })(document.querySelector('[data-f="snapshot.renewalQ"]'));
   // Objective target dates — keep as quarter format
   ['accountpov.obj1date', 'accountpov.obj2date', 'accountpov.obj3date'].forEach(path => {
     attachFormatter(document.querySelector(`[data-f="${path}"]`), 'quarter');
@@ -1525,10 +1527,10 @@ function openFromHash() {
 }
 
 // ── HubSpot read (Phase 1) ─────────────────────────────────────
-// /api/hubspot reads deals, contacts, company and owner. Nothing is written to HubSpot from here.
-// Ownership: HubSpot owns stage, close date, owner, contacts and activity; Playbk owns
-// qualification, pricing, the MAP and segment. Playbk fills blanks from HubSpot and flags
-// disagreements, but never overwrites what you typed.
+// /api/hubspot reads deals, contacts, company and owner.
+// Stage and close date: a change made in Playbk is sent to HubSpot straight away (pushToHubspot).
+// If someone changes them in HubSpot, Playbk flags the difference and you choose which side wins.
+// Playbk owns qualification, pricing, the MAP and segment; owner, contacts and activity stay in HubSpot.
 const HS_REFRESH_MS = 30 * 60 * 1000;
 async function hsCall(body) {
   const r = await fetch('/api/hubspot', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -1599,6 +1601,27 @@ function hsMismatches(a) {
   if (pc && hc && Math.abs(pc - hc) > DAY_MS) out.push({ k: 'close', text: `HubSpot close date is ${hsDate(h.close)}, Playbk has ${a.data.snapshot.renewalQ}.`, btn: 'Use HubSpot date' });
   return out;
 }
+// Send a stage or close date change to HubSpot as soon as it is made in Playbk
+async function pushToHubspot(a, fields) {
+  const sn = a && a.data && a.data.snapshot, id = sn && sn.hubspotId;
+  if (!id || !sb || !cloudUser) return;
+  const body = { action: 'update', id };
+  if (fields.close) body.close = fields.close;
+  if (fields.stage) body.stage = fields.stage;
+  try {
+    const r = await hsCall(body);
+    if (sn.hubspot) { if (r.close) sn.hubspot.close = r.close; if (r.stage) sn.hubspot.stage = r.stage; }
+    cloudChip(`Updated in HubSpot: ${[fields.stage ? stageName(fields.stage) : '', fields.close ? 'close date ' + hsDate(fields.close) : ''].filter(Boolean).join(', ')}`);
+    saveState();
+    if (a === opp() && !showPipeline && !showDashboard && !isTyping()) renderCurrentSlide();
+  } catch (e) { cloudChip('Not updated in HubSpot: ' + (e.message || 'error'), true); }
+}
+function closeIso(str) { const t = parseLooseDate(str); return t ? isoDate(t) : ''; }
+function sendToHubspot(k) {
+  const a = opp(), dl = dealOf(a);
+  if (k === 'stage' && dl.stage) pushToHubspot(a, { stage: dl.stage });
+  if (k === 'close' && closeIso(a.data.snapshot.renewalQ)) pushToHubspot(a, { close: closeIso(a.data.snapshot.renewalQ) });
+}
 function useHubspot(k) {
   const a = opp(), h = a.data.snapshot.hubspot; if (!h) return;
   if (k === 'stage' && h.stage) applyStage(a, h.stage, { type: 'hubspot', note: 'Matched HubSpot' });
@@ -1616,7 +1639,7 @@ function hubspotPanelHTML(s) {
     <div style="margin-top:6px"><button class="link-btn" style="margin-left:0" onclick="refreshFromHubspot(currentOpp)" ${a._hsBusy ? 'disabled' : ''}>${a._hsBusy ? 'Refreshing…' : 'Refresh from HubSpot'}</button></div>
   </div>
   ${a._hsError ? `<div class="mod-note warn">${esc(a._hsError)}</div>` : a._hsMsg ? `<div class="mod-note">${esc(a._hsMsg)}</div>` : ''}
-  ${mm.map(m => `<div class="mod-note warn">${esc(m.text)} <button class="link-btn" onclick="useHubspot('${m.k}')">${esc(m.btn)}</button></div>`).join('')}`;
+  ${mm.map(m => `<div class="mod-note warn">${esc(m.text)} <button class="link-btn" onclick="sendToHubspot('${m.k}')">Send Playbk's to HubSpot</button> <button class="link-btn" onclick="useHubspot('${m.k}')">${esc(m.btn)}</button></div>`).join('')}`;
 }
 // New deal from HubSpot: list open HubSpot deals not yet in Playbk
 async function openHubspotImport() {
@@ -3121,6 +3144,7 @@ function applyStage(a, id, extra) {
   if (!CLOSED_STAGES[id]) { dl.closedReason = ''; dl.closedNote = ''; dl.revisitDate = ''; dl.closedAt = 0; }
   a.updatedAt = Date.now();
   a.coachingGeneratedAt = 0;
+  if (!(extra && extra.type === 'hubspot') && id !== from) pushToHubspot(a, { stage: id });
 }
 function setStage(id) {
   if (!opp()) return;
