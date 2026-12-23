@@ -25,7 +25,7 @@ const STAGE = {
 const OPEN = new Set(['discovery', 'qualification', 'alignment', 'scope', 'commitment']);
 const DEAL_URL = 'https://app.hubspot.com/contacts/242305422/record/0-3/';
 
-async function hs(path, token, opts = {}) {
+export async function hs(path, token, opts = {}) {
   const r = await fetch(HS + path, {
     ...opts,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(opts.headers || {}) }
@@ -143,7 +143,7 @@ const plain = html => String(html || '')
   .replace(/<\s*br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d)>/gi, '\n').replace(/<li[^>]*>/gi, '- ')
   .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
   .replace(/\n{3,}/g, '\n\n').trim();
-async function getActivity(id, token) {
+export async function getActivity(id, token) {
   const out = [], denied = [];
   for (const [type, cfg] of Object.entries(ACT)) {
     try {

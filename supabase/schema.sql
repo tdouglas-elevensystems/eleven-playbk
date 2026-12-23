@@ -121,3 +121,24 @@ order by relname;
 -- 6. Buyer Plan links (/api/plan) read deals with the server-side secret key (service_role).
 --    Read-only: the route only ever looks up one deal by its share token.
 grant select on public.opps to service_role;
+
+-- 7. Deal Inspector: one reading per open deal per day, written overnight by /api/inspect.
+--    Only the people listed in can_see_inspector() can read it. Add an email there to share it.
+create table if not exists public.inspector_readings (
+  day      date not null,
+  opp_id   text not null,
+  data     jsonb not null,
+  primary key (day, opp_id)
+);
+alter table public.inspector_readings enable row level security;
+create or replace function public.can_see_inspector() returns boolean
+language sql stable set search_path = '' as $$
+  select lower(coalesce(auth.jwt() ->> 'email', '')) in ('tdouglas@elevensystems.com');
+$$;
+revoke all on function public.can_see_inspector() from public, anon;
+grant execute on function public.can_see_inspector() to authenticated;
+drop policy if exists inspector_select on public.inspector_readings;
+create policy inspector_select on public.inspector_readings for select to authenticated using ((select public.can_see_inspector()));
+revoke all on public.inspector_readings from anon, authenticated, public;
+grant select on public.inspector_readings to authenticated;
+grant select, insert, update on public.inspector_readings to service_role;

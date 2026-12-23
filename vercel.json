@@ -1,4 +1,5 @@
 {
+  "crons": [{ "path": "/api/inspect", "schedule": "0 11 * * *" }],
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]

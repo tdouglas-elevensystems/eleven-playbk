@@ -755,6 +755,8 @@ select.field-input{cursor:pointer}
 .new-find,.nav-new{display:inline-block;font-size:10.5px;font-weight:600;line-height:1;padding:3px 7px;border-radius:10px;background:var(--bg-info);color:var(--text-info);vertical-align:middle}
 .nav-new{margin-left:6px;background:rgba(133,183,235,0.18);color:#85b7eb}
 .auto-tag{background:var(--bg-info);color:var(--text-info)}.call-toggle.accept-all{color:var(--text-success);font-weight:600}
+.insp-top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.insp-top .link-btn{font-size:14px;font-weight:600;text-align:left}.insp-move{font-size:13px;margin:10px 0}
+.insp-checks{list-style:none;margin:0;padding:0;font-size:12.5px}.insp-checks li{display:flex;gap:9px;padding:7px 0;border-top:0.5px solid var(--border-light)}.insp-checks i{flex:none;width:8px;height:8px;border-radius:50%;margin-top:5px}
 .db-tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:0.5px solid var(--border-mid);margin:4px 0 16px}
 .db-tab{font:inherit;font-size:13px;min-height:40px;padding:0 14px;background:none;border:0;border-bottom:2px solid transparent;color:var(--text-secondary);cursor:pointer}
 .db-tab.on{color:var(--text-info);border-bottom-color:var(--text-info);font-weight:600}
@@ -4016,7 +4018,8 @@ function buildDashboardPage() {
   const T = dashTotals(pipe.map(o => dashRow(o.a))), B = baseRows ? dashTotals(baseRows) : null;
   const baseLabel = base ? 'vs week of ' + new Date(base.week + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
 
-  const tabs = `<div class="db-tabs" role="tablist" aria-label="Dashboard views">${DASH_TABS.map(([id, l]) =>
+  if (!inspAsked) setTimeout(inspLoad, 0);
+  const tabs = `<div class="db-tabs" role="tablist" aria-label="Dashboard views">${(inspOk ? [...DASH_TABS, ['inspector', 'Inspector']] : DASH_TABS).map(([id, l]) =>
     `<button role="tab" aria-selected="${dashTab === id}" class="db-tab${dashTab === id ? ' on' : ''}" onclick="setDashTab('${id}')">${l}</button>`).join('')}</div>`;
   const toolbar = `<div class="pipe-toolbar">
   <select class="dash-firm-select" aria-label="Segment" onchange="setDashFirmType(this.value)">
@@ -4040,6 +4043,7 @@ function buildDashboardPage() {
   else if (dashTab === 'week') body = dashWeekTab(pipe, all, base, baseRows, T, B, baseLabel);
   else if (dashTab === 'risk') body = dashRiskTab(pipe);
   else if (dashTab === 'closed') body = dashClosedTab(closed);
+  else if (dashTab === 'inspector' && inspOk) body = dashInspectorTab(pipe);
   else body = dashOverviewTab(pipe, tof, T, B, baseLabel);
   return `<div class="slide-title">Dashboard</div>${toolbar}${tabs}${note}${body}`;
 }
@@ -4237,6 +4241,71 @@ function dashClosedTab(closed) {
   </div>`;
 }
 
+
+/* ── Deal Inspector: overnight readings from /api/inspect (visible only to people the database allows) ── */
+let inspOk = false, inspAsked = false, inspRows = null, inspMsg = '', inspBusy = false;
+const INSP = { ontrack: ['On track', 'db-good'], risk: ['At risk', 'db-warn'], notreal: ['Not real this quarter', 'db-bad'], nodata: ['Missing data', 'db-sub'] };
+async function inspLoad() {
+  if (!sb || !cloudUser) return;
+  inspAsked = true;
+  try {
+    const { data: ok } = await sb.rpc('can_see_inspector');
+    inspOk = ok === true;
+    if (inspOk) {
+      const { data, error } = await sb.from('inspector_readings').select('day,opp_id,data').order('day', { ascending: false }).limit(1000);
+      if (error) throw error;
+      inspRows = data || [];
+    }
+  } catch (e) { inspRows = []; inspMsg = 'Could not load the Inspector: ' + ((e && e.message) || 'error'); }
+  if (inspOk && showPipeline && pipeMode === 'dashboard') renderCurrentSlide();
+}
+async function inspRun() {
+  if (inspBusy) return;
+  inspBusy = true; inspMsg = ''; renderCurrentSlide();
+  try {
+    const r = await fetch('/api/inspect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error((j.error && j.error.message) || 'The run failed (' + r.status + ')');
+    inspMsg = j.problems && j.problems.length ? `${j.inspected} of ${j.open} deals read. ${j.problems.join('. ')}` : '';
+  } catch (e) { inspMsg = e.message; }
+  inspBusy = false;
+  await inspLoad();
+  if (showPipeline && pipeMode === 'dashboard') renderCurrentSlide();
+}
+// The Inspector's own record: for each closed deal, its call at least 14 days before close (or its first one)
+function inspRecord() {
+  const by = {}; (inspRows || []).forEach(r => (by[r.opp_id] || (by[r.opp_id] = [])).push(r));
+  return opps.filter(a => a && a.data && ['won', 'lost'].includes(dealOf(a).stage) && by[a.id]).map(a => {
+    const cut = dashPac((dealOf(a).closedAt || Date.now()) - 14 * DAY_MS), rs = by[a.id];
+    const r = rs.find(x => x.day <= cut) || rs[rs.length - 1], won = dealOf(a).stage === 'won', v = r.data.verdict;
+    return { name: a.name, won, day: r.day, verdict: v, forecast: r.data.forecast, right: v === 'nodata' ? null : (v === 'ontrack') === won };
+  });
+}
+function dashInspectorTab(pipe) {
+  const day = inspRows && inspRows.length ? inspRows[0].day : null;
+  const btn = `<button class="action-btn" onclick="inspRun()" ${inspBusy ? 'disabled' : ''}>${inspBusy ? 'Reading deals…' : 'Run now'}</button>`;
+  const msg = inspMsg ? `<div class="db-note">${esc(inspMsg)}</div>` : '';
+  if (!day) return `${msg}<p class="db-lead">No readings yet. The Inspector runs every night, or you can run it now.</p>${btn}`;
+  const latest = new Map(); inspRows.forEach(r => { if (!latest.has(r.opp_id)) latest.set(r.opp_id, r); });
+  const rows = pipe.map(o => ({ ...o, r: latest.get(o.a.id) })).filter(o => o.r);
+  const rank = { notreal: 0, risk: 1, nodata: 2, ontrack: 3 };
+  rows.sort((x, y) => (y.r.data.challenge ? 1 : 0) - (x.r.data.challenge ? 1 : 0) || rank[x.r.data.verdict] - rank[y.r.data.verdict] || oppARR(y.a) - oppARR(x.a));
+  const n = v => rows.filter(o => o.r.data.verdict === v).length, arr = v => rows.filter(o => o.r.data.verdict === v).reduce((t, o) => t + oppARR(o.a), 0);
+  const dot = { ok: '#1D9E75', warn: '#EF9F27', bad: '#a32d2d', unknown: '#808080' }, word = { ok: 'Good', warn: 'Watch', bad: 'Problem', unknown: 'Unknown' };
+  const cards = rows.map(({ a, i, r }) => { const x = r.data, [label, cls] = INSP[x.verdict];
+    return `<section class="db-panel insp"><div class="insp-top"><button class="link-btn" onclick="openOpp(${i})">${esc(a.name)}</button><b class="${cls}">${label}</b></div>
+      <div class="db-sub">${esc(stageName(x.stage))} · ${esc(x.forecast || 'Not forecast')} · ${oppARR(a) ? dashMoney(oppARR(a)) : 'not scoped'} · MEDDPICC ${x.medd}%${r.day !== day ? ' · read ' + esc(r.day) : ''}</div>
+      ${x.challenge ? `<div class="db-note" style="margin:10px 0 0">${esc(x.challenge)}</div>` : ''}
+      <p class="insp-move"><b>Next move:</b> ${esc(x.move)}</p>
+      <ul class="insp-checks">${x.checks.map(c => `<li><i style="background:${dot[c.state]}"></i><div><b>${esc(c.label)}</b> <span class="db-sub">${word[c.state]}</span><div>${esc(c.detail)}</div>${c.source ? `<div class="db-sub">From: ${esc(c.source)}</div>` : ''}</div></li>`).join('')}</ul></section>`; }).join('');
+  const rec = inspRecord(), judged = rec.filter(x => x.right !== null), hit = judged.filter(x => x.right).length;
+  const record = `<section class="db-panel"><h3>The Inspector's track record</h3>${rec.length
+    ? `<p class="db-sub" style="margin:0 0 8px">${hit} of ${judged.length} calls right, using its call from at least 14 days before each deal closed.${judged.length < 20 ? ' Too few to trust as a rate yet.' : ''}</p><div class="db-scroll"><table class="db-table"><thead><tr><th>Deal</th><th>Inspector said</th><th>Your forecast</th><th>Outcome</th></tr></thead><tbody>${rec.map(x => `<tr><td>${esc(x.name)}</td><td>${INSP[x.verdict][0]} <span class="db-sub">${esc(x.day)}</span></td><td>${esc(x.forecast || '')}</td><td class="${x.won ? 'db-good' : 'db-bad'}">${x.won ? 'Won' : 'Lost'}</td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="db-sub" style="margin:0">Starts when the first deal it has read is won or lost.</p>'}</section>`;
+  return `${msg}<div class="insp-top" style="margin-bottom:14px"><p class="db-lead" style="margin:0">Last read ${esc(new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}. Fixed rules make each call. Nothing here changes a deal.</p>${btn}</div>
+  <div class="db-kpis">${['ontrack', 'risk', 'notreal', 'nodata'].map(v => dashKpi(String(n(v)), INSP[v][0], `<span class="db-sub">${dashMoney(arr(v))}</span>`, INSP[v][1])).join('')}</div>
+  <div class="db-grid two">${cards}</div>${record}`;
+}
 
 function openOpp(idx) {
   showDashboard = false;
