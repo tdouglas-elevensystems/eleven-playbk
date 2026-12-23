@@ -4244,7 +4244,7 @@ function dashClosedTab(closed) {
 
 /* ── Deal Inspector: overnight readings from /api/inspect (visible only to people the database allows) ── */
 let inspOk = false, inspAsked = false, inspRows = null, inspMsg = '', inspBusy = false;
-const INSP = { ontrack: ['On track', 'db-good'], risk: ['At risk', 'db-warn'], notreal: ['Not real this quarter', 'db-bad'], nodata: ['Missing data', 'db-sub'] };
+const INSP = { ontrack: ['On track', 'db-good'], risk: ['At risk', 'db-warn'], notreal: ['Not real by close date', 'db-bad'], nodata: ['Missing data', 'db-sub'] };
 async function inspLoad() {
   if (!sb || !cloudUser) return;
   inspAsked = true;
